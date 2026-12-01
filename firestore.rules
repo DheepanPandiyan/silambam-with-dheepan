@@ -95,6 +95,21 @@ service cloud.firestore {
       allow list, delete: if false;
     }
 
+    // ---- Course progress (courses.js / course-progress.js) ----
+    // Each student reads and saves only their own progress:
+    // { courses: { <courseId>: { completed, total, lastIndex, started, at } }, updatedAt }
+    match /studentProgress/{studentUid} {
+      allow get: if request.auth != null && request.auth.uid == studentUid;
+
+      allow create, update: if request.auth != null && request.auth.uid == studentUid
+        && request.resource.data.keys().hasOnly(['courses', 'updatedAt'])
+        && request.resource.data.courses is map
+        && request.resource.data.courses.size() <= 50
+        && request.resource.data.updatedAt == request.time;
+
+      allow list, delete: if false;
+    }
+
     match /tutorialPlaylists/{playlistId} {
       // Students can read only playlists included in their own approved profile.
       allow get: if isApprovedStudent()

@@ -27,8 +27,14 @@ For each playlist you want students to access:
 4. Add:
    - `title` — string, such as `Silambam Basics`
    - `youtubePlaylistId` — string, the playlist ID from the YouTube playlist URL. For example, in `https://www.youtube.com/playlist?list=PLabc123...`, copy the value after `list=`.
+   - `lessonCount` — number, optional. The number of videos in the playlist, shown on the course card before the student first opens it.
+   - `coverImage` — string, optional. An `https://` link to a cover picture for the course card. Without it the card shows a coloured cover with the DMA logo and the course title.
 
-Approved students see their assigned playlists under **Your Courses** on the Courses page (`courses.html#my-courses`). Each playlist plays in the site's own player with Previous / Next tutorial, volume, speed and full-screen controls. If a student has more than one course, buttons above the player let them switch.
+Approved students see their assigned playlists as course cards under **Your Courses** on the Courses page (`courses.html#my-courses`). Each card shows the lesson count, a progress bar and a **Start course / Continue / Watch again** button. With two or more courses, a search box and **All / In Progress / Not Started / Completed** filters appear above the cards. **Continue** opens the site's own player at the lesson where the student stopped, with Previous / Next tutorial, volume, speed and full-screen controls, and **All courses** goes back to the cards.
+
+### Course progress
+
+A lesson counts as finished once 90% of it has been watched. Progress is saved in the student's browser straight away and in Firestore at `studentProgress/{their UID}`, so it follows them to other devices. Each student can read and save only their own progress. **The `studentProgress` rule is in `firestore.rules`: paste the file into Firestore Database → Rules and click Publish.** Until then, progress is kept only in that browser.
 
 Unlisted videos and playlists can be watched or shared by anyone who gets the link. This controls which playlists the site displays to a student; it does not prevent link sharing.
 

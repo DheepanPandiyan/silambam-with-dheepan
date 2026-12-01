@@ -37,9 +37,19 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 /**
  * Creates a player inside `root` for a YouTube playlist.
- * Returns { loadPlaylist(playlistId) } to switch to another playlist.
+ * Options:
+ *   startIndex       – lesson to open first (0-based)
+ *   onLessonChange   – called with { index, total, videoId } when a lesson is cued or starts
+ *   onLessonComplete – called with { index, total, videoId } once 90% of a lesson is watched
+ * Returns { loadPlaylist(playlistId, index), pause() }.
  */
-export function createCoursePlayer(root, { playlistId, label = "Course video player" }) {
+export function createCoursePlayer(root, {
+    playlistId,
+    label = "Course video player",
+    startIndex = 0,
+    onLessonChange = () => {},
+    onLessonComplete = () => {}
+}) {
     root.classList.add("course-player");
     root.setAttribute("role", "region");
     root.setAttribute("aria-label", label);
@@ -87,6 +97,64 @@ export function createCoursePlayer(root, { playlistId, label = "Course video pla
     let player = null;
     let ready = false;
     let speed = 1;
+    // Playlist to cue once the player is ready (resume lesson, or a course picked while loading).
+    // The embed's own `index` setting is not reliable, so resuming is done with cuePlaylist.
+    let pending = startIndex > 0 ? { playlistId, index: startIndex } : null;
+    // Lesson we are waiting for after a cue; reports for other lessons are ignored until it shows.
+    let expected = pending ? { ...pending } : null;
+    let lastReported = "";
+    let completeReported = new Set(); // video IDs already reported as finished
+    let watching = null;              // { lesson, best } – the lesson being watched and its furthest point (0–1)
+    let watchTimer = null;
+    const COMPLETE_AT = 0.9;
+
+    function currentLesson() {
+        const list = player.getPlaylist() || [];
+        const index = player.getPlaylistIndex();
+        const data = player.getVideoData ? player.getVideoData() : null;
+        const videoId = (data && data.video_id) || list[index] || "";
+        return { index, total: list.length, videoId };
+    }
+
+    function reportLesson() {
+        const lesson = currentLesson();
+        if (!lesson.total || lesson.index < 0) return;
+        if (expected) {
+            const listId = player.getPlaylistId ? player.getPlaylistId() : expected.playlistId;
+            if (lesson.index !== expected.index || (listId && listId !== expected.playlistId)) return;
+            expected = null;
+        }
+        const key = `${lesson.index}:${lesson.total}:${lesson.videoId}`;
+        if (key === lastReported) return;
+        lastReported = key;
+        onLessonChange(lesson);
+    }
+
+    function reportComplete(lesson) {
+        if (!lesson.videoId || completeReported.has(lesson.videoId)) return;
+        completeReported.add(lesson.videoId);
+        onLessonComplete(lesson);
+    }
+
+    // Tracks how far the current lesson has been watched. When the playlist moves on
+    // (YouTube does not always send "ended" in a playlist), the previous lesson still
+    // counts as finished if it reached COMPLETE_AT.
+    function checkWatched({ ended = false } = {}) {
+        if (!ready || expected) return;
+        if (ended) {
+            if (watching) reportComplete(watching.lesson);
+            return;
+        }
+        const lesson = currentLesson();
+        if (!lesson.videoId) return;
+        if (!watching || watching.lesson.videoId !== lesson.videoId) {
+            if (watching && watching.best >= COMPLETE_AT) reportComplete(watching.lesson);
+            watching = { lesson, best: 0 };
+        }
+        const duration = player.getDuration();
+        if (duration > 0) watching.best = Math.max(watching.best, player.getCurrentTime() / duration);
+        if (watching.best >= COMPLETE_AT) reportComplete(lesson);
+    }
 
     function updateNowPlaying() {
         if (!ready) return;
@@ -99,6 +167,7 @@ export function createCoursePlayer(root, { playlistId, label = "Course video pla
         }
         const data = player.getVideoData ? player.getVideoData() : null;
         titleEl.textContent = data && data.title ? data.title : "";
+        reportLesson();
     }
 
     function updateVolumeUi() {
@@ -188,6 +257,10 @@ export function createCoursePlayer(root, { playlistId, label = "Course video pla
                         option.hidden = !rates.includes(Number(option.value));
                     });
                     updateVolumeUi();
+                    if (pending) {
+                        player.cuePlaylist({ listType: "playlist", list: pending.playlistId, index: pending.index });
+                        pending = null;
+                    }
                     updateNowPlaying();
                 },
                 onStateChange: (event) => {
@@ -195,6 +268,17 @@ export function createCoursePlayer(root, { playlistId, label = "Course video pla
                     // Keep the chosen speed when the next tutorial starts.
                     if (event.data === YT.PlayerState.PLAYING && player.getPlaybackRate() !== speed) {
                         player.setPlaybackRate(speed);
+                    }
+                    // Check every second while playing how far the lesson has been watched.
+                    clearInterval(watchTimer);
+                    if (event.data === YT.PlayerState.PLAYING) {
+                        expected = null; // whatever is playing now is the real lesson
+                        checkWatched();
+                        watchTimer = setInterval(() => checkWatched(), 1000);
+                    } else if (event.data === YT.PlayerState.ENDED) {
+                        checkWatched({ ended: true });
+                    } else if (event.data === YT.PlayerState.PAUSED) {
+                        checkWatched();
                     }
                     updateNowPlaying();
                 },
@@ -212,11 +296,24 @@ export function createCoursePlayer(root, { playlistId, label = "Course video pla
     });
 
     return {
-        loadPlaylist(newPlaylistId) {
-            if (!ready) return;
+        loadPlaylist(newPlaylistId, index = 0) {
             countEl.textContent = "Loading tutorials…";
             titleEl.textContent = "";
-            player.cuePlaylist({ listType: "playlist", list: newPlaylistId, index: 0 });
+            lastReported = "";
+            completeReported = new Set();
+            watching = null;
+            expected = { playlistId: newPlaylistId, index };
+            if (!ready) {
+                pending = { playlistId: newPlaylistId, index };
+                return;
+            }
+            setPlayIcon(false);
+            player.cuePlaylist({ listType: "playlist", list: newPlaylistId, index });
+        },
+        pause() {
+            checkWatched(); // save how far the lesson got before leaving
+            clearInterval(watchTimer);
+            if (ready && player.getPlayerState() === window.YT.PlayerState.PLAYING) player.pauseVideo();
         }
     };
 }

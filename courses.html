@@ -43,14 +43,40 @@
 
             <section id="my-courses" class="my-courses" aria-labelledby="my-courses-title">
                 <div class="my-courses-header">
-                    <span class="free-course-badge">Free course</span>
                     <h2 id="my-courses-title">Your Courses</h2>
                     <p id="myCoursesStatus" class="my-courses-status" role="status" aria-live="polite">Checking your student account…</p>
                     <p id="myCoursesNote" class="my-courses-note" hidden></p>
-                    <div id="myCoursesActions" class="my-courses-actions" hidden></div>
                 </div>
-                <div id="myCoursesContent" hidden>
-                    <div id="myCoursesList" class="my-courses-list" role="group" aria-label="Choose a course"></div>
+
+                <div id="myCoursesToolbar" class="mc-toolbar" hidden>
+                    <label class="mc-search">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16a6.47 6.47 0 0 0 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+                        <span class="sr-only">Search your courses</span>
+                        <input type="search" id="myCoursesSearch" placeholder="Search by course title" autocomplete="off">
+                    </label>
+                    <div class="mc-filters" role="group" aria-label="Filter courses">
+                        <button type="button" class="mc-filter" data-filter="all" aria-pressed="true">All</button>
+                        <button type="button" class="mc-filter" data-filter="progress" aria-pressed="false">In Progress</button>
+                        <button type="button" class="mc-filter" data-filter="new" aria-pressed="false">Not Started</button>
+                        <button type="button" class="mc-filter" data-filter="done" aria-pressed="false">Completed</button>
+                    </div>
+                </div>
+
+                <div id="myCoursesGrid" class="mc-grid"></div>
+                <p id="myCoursesEmpty" class="mc-empty" hidden>No courses match your search.</p>
+
+                <div id="myCoursesPlayerView" class="mc-player-view" hidden>
+                    <div class="mc-player-head">
+                        <button type="button" id="myCoursesBack" class="mc-back">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>
+                            All courses
+                        </button>
+                        <div class="mc-player-info">
+                            <h3 id="myCoursesPlayerTitle"></h3>
+                            <div class="mc-progress" aria-hidden="true"><span id="myCoursesPlayerBar"></span></div>
+                            <p id="myCoursesPlayerProgress" class="mc-player-progress"></p>
+                        </div>
+                    </div>
                     <div id="myCoursesPlayer"></div>
                 </div>
             </section>
