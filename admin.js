@@ -66,6 +66,24 @@ function phoneDigits(phone) {
     return d.length >= 11 && d.length <= 15 ? d : "";
 }
 
+// Which WhatsApp app opens on Android phones: "normal" or "business" (saved on this device).
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+const WA_APP_KEY = "dma-wa-app";
+const WA_PACKAGES = { normal: "com.whatsapp", business: "com.whatsapp.w4b" };
+function waApp() {
+    try {
+        return localStorage.getItem(WA_APP_KEY) === "business" ? "business" : "normal";
+    } catch {
+        return "normal";
+    }
+}
+function waHref(digits, message) {
+    const web = `https://wa.me/${digits}${message ? `?text=${encodeURIComponent(message)}` : ""}`;
+    if (!IS_ANDROID) return web;
+    const query = `phone=${digits}${message ? `&text=${encodeURIComponent(message)}` : ""}`;
+    return `intent://send?${query}#Intent;scheme=whatsapp;package=${WA_PACKAGES[waApp()]};S.browser_fallback_url=${encodeURIComponent(web)};end`;
+}
+
 // Number with Call and WhatsApp buttons. `message` pre-fills the WhatsApp chat.
 function phoneLinks(phone, { message = "", showNumber = true } = {}) {
     const wrap = el("span", "ad-phone");
@@ -87,9 +105,13 @@ function phoneLinks(phone, { message = "", showNumber = true } = {}) {
         return a;
     };
     wrap.append(link(`tel:+${digits}`, "ad-phone-call", `Call ${phone}`, ICON_CALL, showNumber ? phone : ""));
-    const wa = link(`https://wa.me/${digits}${message ? `?text=${encodeURIComponent(message)}` : ""}`, "ad-phone-wa", `WhatsApp ${phone}`, ICON_WA, "");
-    wa.target = "_blank";
-    wa.rel = "noopener";
+    const wa = link(waHref(digits, message), "ad-phone-wa", `WhatsApp ${phone}`, ICON_WA, "");
+    // Pick up a change of WhatsApp app without redrawing the list.
+    wa.addEventListener("click", () => { wa.href = waHref(digits, message); });
+    if (!IS_ANDROID) {
+        wa.target = "_blank";
+        wa.rel = "noopener";
+    }
     wrap.append(wa);
     return wrap;
 }
@@ -776,6 +798,20 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 $("adSignOut").addEventListener("click", () => signOut(auth));
+
+const waAppEl = $("adWaApp");
+if (IS_ANDROID) {
+    waAppEl.value = waApp();
+    waAppEl.addEventListener("change", () => {
+        try {
+            localStorage.setItem(WA_APP_KEY, waAppEl.value);
+        } catch {
+            // Private mode: the choice lasts until the page is closed.
+        }
+    });
+} else {
+    waAppEl.closest("label").hidden = true;
+}
 $("adCopyUid").addEventListener("click", async () => {
     try {
         await navigator.clipboard.writeText($("adUid").textContent);
