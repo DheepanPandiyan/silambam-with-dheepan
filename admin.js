@@ -1,5 +1,6 @@
 // DMA Silambam admin panel (admin.html).
-// Only accounts listed in Firestore `admins/{uid}` can use it; the Firestore
+// Admins sign in with a mobile number and password (Firebase Email/Password
+// sign-in). Only accounts listed in Firestore `admins/{uid}` can use it; the Firestore
 // rules enforce the same check, so other accounts cannot read or change data.
 //
 // Data:
@@ -7,7 +8,7 @@
 //   fees/{studentId}_{YYYY-MM}      – a paid monthly fee (no document = not paid)
 //   attendance/{YYYY-MM-DD}_{place} – who was present at one class
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import {
     getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
@@ -510,28 +511,77 @@ function feeRow(s, fee, month) {
 [feeMonthEl, feeLocationEl, feeShowEl].forEach((c) => c.addEventListener("change", renderFees));
 
 // ---------- sign in / admin check ----------
+// Admins sign in with a mobile number and password. Firebase Authentication
+// (Email/Password provider) stores the password securely; the mobile number is
+// turned into the account's login name: <10-digit number>@admin.dma-silambam.firebaseapp.com
+const ADMIN_LOGIN_DOMAIN = "admin.dma-silambam.firebaseapp.com";
 const gateEl = $("adGate");
 const appEl = $("adApp");
 const gateStatus = $("adGateStatus");
-const googleBtn = $("adGoogle");
-const provider = new GoogleAuthProvider();
-provider.setCustomParameters({ prompt: "select_account" });
+const loginForm = $("adLoginForm");
+const mobileEl = $("adMobile");
+const passwordEl = $("adPassword");
+const showPasswordBtn = $("adShowPassword");
 
-googleBtn.addEventListener("click", async () => {
-    googleBtn.disabled = true;
-    setStatus(gateStatus, "Opening Google sign-in…");
+// Accepts "98765 43210", "+91 98765 43210", "09876543210" → "9876543210".
+function normaliseMobile(value) {
+    let digits = String(value).replace(/\D/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+    if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+    return /^[6-9]\d{9}$/.test(digits) ? digits : "";
+}
+const mobileFromEmail = (email) => (email && email.endsWith(`@${ADMIN_LOGIN_DOMAIN}`) ? `+91 ${email.split("@")[0]}` : email || "");
+
+function describeLoginError(error) {
+    const code = error?.code || "";
+    if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"].includes(code)) {
+        return "Mobile number or password is wrong.";
+    }
+    if (code === "auth/too-many-requests") return "Too many tries. Wait a few minutes and try again.";
+    if (code === "auth/user-disabled") return "This admin account has been turned off.";
+    if (code === "auth/operation-not-allowed") return "Email/Password sign-in is not enabled in Firebase Authentication yet.";
+    if (code === "auth/network-request-failed") return "Could not connect. Check your internet and try again.";
+    // Firebase sends this code with stray punctuation, so match the start.
+    if (code.startsWith("auth/permission-denied-on-the-service") || code.startsWith("auth/requests-from-referer")) {
+        return "Firebase blocked sign-in from this website address. In Google Cloud Console → APIs & Services → Credentials, add this site to the API key's allowed websites.";
+    }
+    console.error(error);
+    return "Could not sign in. Please try again.";
+}
+
+showPasswordBtn.addEventListener("click", () => {
+    const show = passwordEl.type === "password";
+    passwordEl.type = show ? "text" : "password";
+    showPasswordBtn.textContent = show ? "Hide" : "Show";
+    showPasswordBtn.setAttribute("aria-pressed", String(show));
+});
+
+loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const mobile = normaliseMobile(mobileEl.value);
+    if (!mobile) {
+        setStatus(gateStatus, "Enter a valid 10-digit mobile number.", "error");
+        mobileEl.focus();
+        return;
+    }
+    if (!passwordEl.value) {
+        setStatus(gateStatus, "Enter the password.", "error");
+        passwordEl.focus();
+        return;
+    }
+    const submit = $("adLoginSubmit");
+    submit.disabled = true;
+    setStatus(gateStatus, "Signing in…");
     try {
-        await signInWithPopup(auth, provider);
+        await signInWithEmailAndPassword(auth, `${mobile}@${ADMIN_LOGIN_DOMAIN}`, passwordEl.value);
+        passwordEl.value = "";
     } catch (error) {
-        if (error?.code === "auth/popup-blocked") {
-            await signInWithRedirect(auth, provider).catch(() => {});
-            return;
-        }
-        setStatus(gateStatus, error?.code === "auth/popup-closed-by-user" ? "Sign-in was cancelled." : "Could not sign in. Please try again.", "error");
+        setStatus(gateStatus, describeLoginError(error), "error");
     } finally {
-        googleBtn.disabled = false;
+        submit.disabled = false;
     }
 });
+
 $("adSignOut").addEventListener("click", () => signOut(auth));
 $("adCopyUid").addEventListener("click", async () => {
     try {
@@ -545,16 +595,16 @@ $("adCopyUid").addEventListener("click", async () => {
 function showGate({ signedIn, notAdmin, message }) {
     appEl.hidden = true;
     gateEl.hidden = false;
-    googleBtn.hidden = signedIn;
+    loginForm.hidden = signedIn;
     $("adNotAdmin").hidden = !notAdmin;
-    $("adGateText").textContent = signedIn ? "Checking admin access…" : "Only DMA Silambam admins can open this page.";
+    $("adGateText").textContent = signedIn ? "Checking admin access…" : "Sign in with your admin mobile number and password.";
     if (notAdmin) $("adGateText").textContent = "";
     setStatus(gateStatus, message || "", message ? "error" : "info");
 }
 
 onAuthStateChanged(auth, async (user) => {
     $("adUser").hidden = !user;
-    $("adUserEmail").textContent = user?.email || "";
+    $("adUserEmail").textContent = mobileFromEmail(user?.email);
     if (!user) {
         showGate({ signedIn: false });
         return;

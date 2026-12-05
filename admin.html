@@ -30,20 +30,25 @@
             <img src="logo.png" alt="" class="ad-gate-logo">
             <h1>Admin sign in</h1>
             <p id="adGateText">Only DMA Silambam admins can open this page.</p>
-            <button type="button" class="ad-google" id="adGoogle" hidden>
-                <svg viewBox="0 0 48 48" aria-hidden="true" width="20" height="20">
-                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.05 13.24l7.98 6.19C11.96 13.72 17.49 9.5 24 9.5z" transform="translate(0 4)"/>
-                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.75 7.18l7.7 5.98c4.5-4.150 7.09-10.25 7.09-17.63z"/>
-                    <path fill="#FBBC05" d="M10.03 28.57a14.4 14.4 0 0 1 0-9.14l-7.98-6.2a24 24 0 0 0 0 21.54l7.98-6.2z"/>
-                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.82l-7.7-5.98c-2.13 1.43-4.87 2.28-8.2 2.28-6.51 0-12.04-4.22-14.02-10.08l-7.98 6.2C6.51 42.62 14.62 48 24 48z"/>
-                </svg>
-                <span>Sign in with Google</span>
-            </button>
+            <form id="adLoginForm" class="ad-login" novalidate hidden>
+                <label for="adMobile">Mobile number</label>
+                <div class="ad-mobile">
+                    <span aria-hidden="true">+91</span>
+                    <input id="adMobile" name="mobile" class="ad-input" type="tel" inputmode="numeric" autocomplete="username" maxlength="16" placeholder="98765 43210" required>
+                </div>
+                <label for="adPassword">Password</label>
+                <div class="ad-password">
+                    <input id="adPassword" name="password" class="ad-input" type="password" autocomplete="current-password" required>
+                    <button type="button" class="ad-btn ad-btn-ghost ad-btn-small" id="adShowPassword" aria-pressed="false">Show</button>
+                </div>
+                <button type="submit" class="ad-btn ad-btn-primary ad-login-submit" id="adLoginSubmit">Sign in</button>
+                <p class="ad-login-help">Forgot the password? Reset it in Firebase Console → Authentication → Users.</p>
+            </form>
             <div id="adNotAdmin" class="ad-notice" hidden>
-                <p><strong>This Google account is not an admin yet.</strong></p>
+                <p><strong>This account is not an admin yet.</strong></p>
                 <p>To make it an admin, open Firebase Console → Firestore Database → Data, create a collection named <code>admins</code>, and add a document whose ID is this account's UID:</p>
                 <p class="ad-uid"><code id="adUid"></code> <button type="button" class="ad-btn ad-btn-small" id="adCopyUid">Copy</button></p>
-                <p>Then reload this page.</p>
+                <p>Then reload this page, or sign out and sign in with an admin mobile number.</p>
             </div>
             <p id="adGateStatus" class="ad-status" role="status" aria-live="polite"></p>
         </section>

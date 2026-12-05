@@ -15,13 +15,25 @@ Students are never deleted from the panel. When someone stops coming, untick **A
 ## One-time setup
 
 1. **Publish the rules.** Firebase Console → Firestore Database → Rules: paste the whole `firestore.rules` file and click **Publish**.
-2. **Make yourself an admin.**
-   1. Open `/admin.html` and sign in with Google. The page says the account is not an admin yet and shows its **UID** with a Copy button.
-   2. Firebase Console → Firestore Database → Data → **Start collection** → collection ID `admins`.
-   3. Document ID: paste the UID. Add one field, for example `name` (string) = `Dheepan`, and save.
-   4. Reload `/admin.html`.
+2. **Turn on password sign-in.** Firebase Console → Authentication → Sign-in method → enable **Email/Password** (skip if it is already on).
+3. **Create the admin login.** Admins sign in with a **mobile number and password**. Firebase stores the password securely (hashed); it is never kept in the website code or in a Firestore document.
+   1. Firebase Console → Authentication → Users → **Add user**.
+   2. Email: your 10-digit mobile number followed by `@admin.dma-silambam.firebaseapp.com`, for example `9876543210@admin.dma-silambam.firebaseapp.com`. No email is ever sent to this address; it is only the login name.
+   3. Password: the fixed admin password (at least 6 characters; use a long one that is not used anywhere else). Click **Add user**.
+   4. Copy the new user's **User UID** from the Users list.
+4. **Make that login an admin.**
+   1. Firebase Console → Firestore Database → Data → **Start collection** → collection ID `admins`.
+   2. Document ID: paste the UID. Add one field, for example `name` (string) = `Dheepan`, and save.
+5. Open `/admin.html`, enter the mobile number (with or without +91) and the password, and click **Sign in**.
 
-To add another admin (for example another instructor), repeat step 2 with their Google account. To remove an admin, delete their document from `admins`.
+If a login works but is not in `admins`, the page says so and shows its UID with a Copy button.
+
+- **Another admin** (for example another instructor): repeat steps 3 and 4 with their mobile number.
+- **Change or reset a password:** Authentication → Users → the admin's row → ⋮ menu → **Reset password** cannot email this address, so choose **Delete account**, then add the user again with the new password and update the UID in `admins`. (Or change it with a short script using the Firebase Admin SDK.)
+- **Remove an admin:** delete their document from `admins`, and disable or delete their user in Authentication.
+- Firebase blocks sign-in for a while after many wrong passwords.
+
+**Testing on your computer (`localhost`):** the Firebase API key only allows sign-in from the live website, so on `http://localhost:5500` sign-in shows "Firebase blocked sign-in from this website address". To test locally, open Google Cloud Console → APIs & Services → Credentials → the "Browser key" for `dma-silambam` → Website restrictions, and add `http://localhost:5500/*`. Remove it again when you are done if you like.
 
 ## Where the data is stored
 
