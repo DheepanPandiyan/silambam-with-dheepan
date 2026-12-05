@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Admin | DMA Silambam</title>
+    <link rel="icon" href="logo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+    <header class="ad-topbar">
+        <a href="index.html" class="ad-brand" aria-label="DMA Silambam home">
+            <img src="logo.png" alt="">
+            <span>DMA <b>SILAMBAM</b></span>
+            <em>Admin</em>
+        </a>
+        <div class="ad-user" id="adUser" hidden>
+            <span id="adUserEmail"></span>
+            <button type="button" class="ad-btn ad-btn-ghost" id="adSignOut">Sign out</button>
+        </div>
+    </header>
+
+    <!-- Sign in -->
+    <main id="adGate" class="ad-gate">
+        <section class="ad-card ad-gate-card">
+            <img src="logo.png" alt="" class="ad-gate-logo">
+            <h1>Admin sign in</h1>
+            <p id="adGateText">Only DMA Silambam admins can open this page.</p>
+            <button type="button" class="ad-google" id="adGoogle" hidden>
+                <svg viewBox="0 0 48 48" aria-hidden="true" width="20" height="20">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.05 13.24l7.98 6.19C11.96 13.72 17.49 9.5 24 9.5z" transform="translate(0 4)"/>
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.75 7.18l7.7 5.98c4.5-4.150 7.09-10.25 7.09-17.63z"/>
+                    <path fill="#FBBC05" d="M10.03 28.57a14.4 14.4 0 0 1 0-9.14l-7.98-6.2a24 24 0 0 0 0 21.54l7.98-6.2z"/>
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.82l-7.7-5.98c-2.13 1.43-4.87 2.28-8.2 2.28-6.51 0-12.04-4.22-14.02-10.08l-7.98 6.2C6.51 42.62 14.62 48 24 48z"/>
+                </svg>
+                <span>Sign in with Google</span>
+            </button>
+            <div id="adNotAdmin" class="ad-notice" hidden>
+                <p><strong>This Google account is not an admin yet.</strong></p>
+                <p>To make it an admin, open Firebase Console → Firestore Database → Data, create a collection named <code>admins</code>, and add a document whose ID is this account's UID:</p>
+                <p class="ad-uid"><code id="adUid"></code> <button type="button" class="ad-btn ad-btn-small" id="adCopyUid">Copy</button></p>
+                <p>Then reload this page.</p>
+            </div>
+            <p id="adGateStatus" class="ad-status" role="status" aria-live="polite"></p>
+        </section>
+    </main>
+
+    <!-- Admin app -->
+    <div id="adApp" class="ad-app" hidden>
+        <nav class="ad-tabs" role="tablist" aria-label="Admin sections">
+            <button type="button" role="tab" class="ad-tab" data-tab="students" aria-selected="true">Students</button>
+            <button type="button" role="tab" class="ad-tab" data-tab="attendance" aria-selected="false">Attendance</button>
+            <button type="button" role="tab" class="ad-tab" data-tab="fees" aria-selected="false">Monthly Fees</button>
+        </nav>
+
+        <p id="adAppStatus" class="ad-status ad-app-status" role="status" aria-live="polite"></p>
+
+        <!-- Students -->
+        <section class="ad-panel" data-panel="students" role="tabpanel" aria-label="Students">
+            <div class="ad-panel-head">
+                <div>
+                    <h2>Students</h2>
+                    <p class="ad-sub" id="adStudentCount">Loading…</p>
+                </div>
+                <button type="button" class="ad-btn ad-btn-primary" id="adAddStudent">+ Add student</button>
+            </div>
+            <div class="ad-filters">
+                <input type="search" id="adStudentSearch" class="ad-input" placeholder="Search name or phone" aria-label="Search students">
+                <select id="adStudentLocation" class="ad-input" aria-label="Filter by location"></select>
+                <select id="adStudentStatus" class="ad-input" aria-label="Filter by status">
+                    <option value="active">Active students</option>
+                    <option value="inactive">Inactive students</option>
+                    <option value="all">All students</option>
+                </select>
+            </div>
+            <div class="ad-table-wrap">
+                <table class="ad-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Location</th>
+                            <th>Phone</th>
+                            <th>Monthly fee</th>
+                            <th id="adFeeColHead">This month</th>
+                            <th>Attendance</th>
+                        </tr>
+                    </thead>
+                    <tbody id="adStudentRows"></tbody>
+                </table>
+            </div>
+            <p class="ad-empty" id="adStudentEmpty" hidden>No students found.</p>
+        </section>
+
+        <!-- Attendance -->
+        <section class="ad-panel" data-panel="attendance" role="tabpanel" aria-label="Attendance" hidden>
+            <div class="ad-panel-head">
+                <div>
+                    <h2>Take attendance</h2>
+                    <p class="ad-sub">Pick the class date and location, tap the students who came, then save.</p>
+                </div>
+            </div>
+            <div class="ad-filters">
+                <label class="ad-field-inline">Date <input type="date" id="adAttDate" class="ad-input"></label>
+                <label class="ad-field-inline">Location <select id="adAttLocation" class="ad-input"></select></label>
+            </div>
+            <div class="ad-att-bar">
+                <span id="adAttSummary">—</span>
+                <span class="ad-att-actions">
+                    <button type="button" class="ad-btn ad-btn-ghost ad-btn-small" id="adAttAll">All present</button>
+                    <button type="button" class="ad-btn ad-btn-ghost ad-btn-small" id="adAttNone">Clear</button>
+                </span>
+            </div>
+            <div id="adAttList" class="ad-att-list"></div>
+            <p class="ad-empty" id="adAttEmpty" hidden>No active students at this location.</p>
+            <div class="ad-save-row">
+                <span id="adAttSaved" class="ad-sub"></span>
+                <button type="button" class="ad-btn ad-btn-primary" id="adAttSave">Save attendance</button>
+            </div>
+        </section>
+
+        <!-- Fees -->
+        <section class="ad-panel" data-panel="fees" role="tabpanel" aria-label="Monthly fees" hidden>
+            <div class="ad-panel-head">
+                <div>
+                    <h2>Monthly fees</h2>
+                    <p class="ad-sub">Mark who has paid for the month.</p>
+                </div>
+            </div>
+            <div class="ad-filters">
+                <label class="ad-field-inline">Month <input type="month" id="adFeeMonth" class="ad-input"></label>
+                <label class="ad-field-inline">Location <select id="adFeeLocation" class="ad-input"></select></label>
+                <select id="adFeeShow" class="ad-input" aria-label="Show">
+                    <option value="all">Everyone</option>
+                    <option value="unpaid">Not paid</option>
+                    <option value="paid">Paid</option>
+                </select>
+            </div>
+            <div class="ad-stats" id="adFeeStats"></div>
+            <div id="adFeeList" class="ad-fee-list"></div>
+            <p class="ad-empty" id="adFeeEmpty" hidden>No students to show.</p>
+        </section>
+    </div>
+
+    <!-- Student form / profile drawer -->
+    <div class="ad-drawer-backdrop" id="adDrawerBackdrop" hidden></div>
+    <aside class="ad-drawer" id="adDrawer" aria-labelledby="adDrawerTitle" role="dialog" aria-modal="true" hidden>
+        <div class="ad-drawer-head">
+            <h2 id="adDrawerTitle">Student</h2>
+            <button type="button" class="ad-icon-btn" id="adDrawerClose" aria-label="Close">✕</button>
+        </div>
+        <div class="ad-drawer-body">
+            <div id="adProfileSummary" class="ad-profile-summary" hidden></div>
+            <div id="adProfileHistory" hidden>
+                <h3>Fees – last 6 months</h3>
+                <div id="adProfileFees" class="ad-month-grid"></div>
+                <h3>Attendance – this month</h3>
+                <p id="adProfileAttendance" class="ad-sub"></p>
+            </div>
+            <form id="adStudentForm" class="ad-form" novalidate>
+                <h3>Details</h3>
+                <label>Full name *<input name="name" class="ad-input" required maxlength="100" autocomplete="off"></label>
+                <div class="ad-form-row">
+                    <label>Location *<select name="location" class="ad-input" required></select></label>
+                    <label>Batch / timing<input name="batch" class="ad-input" maxlength="60" placeholder="e.g. Sat 6 PM"></label>
+                </div>
+                <div class="ad-form-row">
+                    <label>Phone (WhatsApp) *<input name="phone" class="ad-input" required inputmode="tel" maxlength="20" placeholder="+91 98765 43210"></label>
+                    <label>Parent / guardian<input name="parentName" class="ad-input" maxlength="100"></label>
+                </div>
+                <div class="ad-form-row">
+                    <label>Age<input name="age" type="number" min="3" max="100" class="ad-input"></label>
+                    <label>Belt / level<select name="belt" class="ad-input"></select></label>
+                </div>
+                <div class="ad-form-row">
+                    <label>Monthly fee (₹) *<input name="monthlyFee" type="number" min="0" max="100000" step="1" class="ad-input" required></label>
+                    <label>Joined on<input name="joinDate" type="date" class="ad-input"></label>
+                </div>
+                <label>Address<input name="address" class="ad-input" maxlength="200"></label>
+                <label>Notes<textarea name="notes" class="ad-input" rows="3" maxlength="1000"></textarea></label>
+                <label class="ad-check"><input type="checkbox" name="active" checked> Active student (still attending)</label>
+                <p id="adFormError" class="ad-status" data-tone="error" role="alert"></p>
+                <div class="ad-form-actions">
+                    <button type="submit" class="ad-btn ad-btn-primary" id="adFormSave">Save student</button>
+                </div>
+            </form>
+        </div>
+    </aside>
+
+    <script type="module" src="admin.js"></script>
+</body>
+</html>

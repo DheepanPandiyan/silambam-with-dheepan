@@ -1,0 +1,592 @@
+// DMA Silambam admin panel (admin.html).
+// Only accounts listed in Firestore `admins/{uid}` can use it; the Firestore
+// rules enforce the same check, so other accounts cannot read or change data.
+//
+// Data:
+//   students/{autoId}               – one student record
+//   fees/{studentId}_{YYYY-MM}      – a paid monthly fee (no document = not paid)
+//   attendance/{YYYY-MM-DD}_{place} – who was present at one class
+import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+import {
+    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { firebaseConfig } from "./firebase-config.js";
+
+const LOCATIONS = ["Arimalam", "Keelapaniyour", "Onangudi", "Online", "Other"];
+const BELTS = ["White", "Yellow", "Orange", "Green", "Blue", "Purple", "Brown", "Black", "Other"];
+const PAY_METHODS = ["Cash", "UPI", "Bank"];
+const PHONE_PATTERN = /^[+0-9 ()-]{7,20}$/;
+
+const $ = (id) => document.getElementById(id);
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+// ---------- small helpers ----------
+const pad = (n) => String(n).padStart(2, "0");
+function todayStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+const thisMonth = () => todayStr().slice(0, 7);
+function monthLabel(month, short = false) {
+    const [y, m] = month.split("-").map(Number);
+    return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: short ? "short" : "long", year: short ? "2-digit" : "numeric" });
+}
+function dateLabel(date) {
+    const [y, m, d] = date.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+function lastMonths(count) {
+    const out = [];
+    const d = new Date();
+    d.setDate(1);
+    for (let i = 0; i < count; i++) {
+        out.unshift(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
+        d.setMonth(d.getMonth() - 1);
+    }
+    return out;
+}
+const rupees = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
+
+function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+}
+function fillSelect(select, values, { all, blank } = {}) {
+    select.replaceChildren();
+    if (all) select.append(new Option(all, ""));
+    if (blank !== undefined) select.append(new Option(blank, ""));
+    values.forEach((v) => select.append(new Option(v, v)));
+}
+function setStatus(target, message, tone = "info") {
+    target.textContent = message;
+    target.dataset.tone = tone;
+}
+function friendlyError(error) {
+    console.error(error);
+    if (error?.code === "permission-denied") {
+        return "Permission denied. Check that firestore.rules is published in Firebase and this account is in the admins collection.";
+    }
+    if (error?.code === "unavailable") return "No connection to the database. Check your internet and try again.";
+    return "Something went wrong. Please try again.";
+}
+
+// ---------- state ----------
+let students = [];                 // [{ id, ...fields }]
+const feeCache = new Map();        // month -> Map(studentId -> fee doc)
+const attendanceCache = new Map(); // month -> [attendance docs]
+const appStatus = $("adAppStatus");
+
+function studentById(id) {
+    return students.find((s) => s.id === id);
+}
+
+async function loadStudents() {
+    const snap = await getDocs(collection(db, "students"));
+    students = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+
+async function feesFor(month, { refresh = false } = {}) {
+    if (!refresh && feeCache.has(month)) return feeCache.get(month);
+    const snap = await getDocs(query(collection(db, "fees"), where("month", "==", month)));
+    const map = new Map(snap.docs.map((d) => [d.data().studentId, d.data()]));
+    feeCache.set(month, map);
+    return map;
+}
+
+async function attendanceFor(month, { refresh = false } = {}) {
+    if (!refresh && attendanceCache.has(month)) return attendanceCache.get(month);
+    const snap = await getDocs(query(collection(db, "attendance"),
+        where("date", ">=", `${month}-01`), where("date", "<=", `${month}-31`)));
+    const list = snap.docs.map((d) => d.data());
+    attendanceCache.set(month, list);
+    return list;
+}
+
+// Classes held at the student's location this month, and how many they attended.
+function attendanceStats(student, records) {
+    const classes = records.filter((r) => r.location === student.location);
+    const present = classes.filter((r) => Array.isArray(r.present) && r.present.includes(student.id)).length;
+    return { present, total: classes.length };
+}
+
+// ---------- tabs ----------
+const tabs = [...document.querySelectorAll(".ad-tab")];
+const panels = [...document.querySelectorAll(".ad-panel")];
+function showTab(name) {
+    tabs.forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+    panels.forEach((p) => { p.hidden = p.dataset.panel !== name; });
+    setStatus(appStatus, "");
+    if (name === "students") renderStudents();
+    if (name === "attendance") loadAttendanceSheet();
+    if (name === "fees") renderFees();
+}
+tabs.forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
+
+// ---------- Students tab ----------
+const searchEl = $("adStudentSearch");
+const locationFilterEl = $("adStudentLocation");
+const statusFilterEl = $("adStudentStatus");
+fillSelect(locationFilterEl, LOCATIONS, { all: "All locations" });
+
+async function renderStudents() {
+    const month = thisMonth();
+    $("adFeeColHead").textContent = `${monthLabel(month, true)} fee`;
+    let fees = new Map();
+    let records = [];
+    try {
+        [fees, records] = await Promise.all([feesFor(month), attendanceFor(month)]);
+    } catch (error) {
+        setStatus(appStatus, friendlyError(error), "error");
+    }
+
+    const term = searchEl.value.trim().toLowerCase();
+    const place = locationFilterEl.value;
+    const status = statusFilterEl.value;
+    const shown = students.filter((s) =>
+        (!place || s.location === place)
+        && (status === "all" || (status === "active" ? s.active !== false : s.active === false))
+        && (!term || String(s.name).toLowerCase().includes(term) || String(s.phone || "").replace(/\s/g, "").includes(term.replace(/\s/g, ""))));
+
+    const activeCount = students.filter((s) => s.active !== false).length;
+    $("adStudentCount").textContent = `${activeCount} active · ${students.length} total`;
+
+    $("adStudentRows").replaceChildren(...shown.map((s) => {
+        const tr = el("tr");
+        tr.tabIndex = 0;
+        tr.addEventListener("click", () => openStudent(s.id));
+        tr.addEventListener("keydown", (e) => { if (e.key === "Enter") openStudent(s.id); });
+
+        const nameTd = el("td");
+        nameTd.append(el("strong", "", s.name));
+        if (s.active === false) nameTd.append(el("span", "ad-badge ad-badge-muted", "Inactive"));
+        if (s.batch) nameTd.append(el("small", "ad-cell-sub", s.batch));
+
+        const paid = fees.get(s.id);
+        const feeTd = el("td");
+        feeTd.append(el("span", `ad-badge ${paid ? "ad-badge-ok" : "ad-badge-warn"}`, paid ? "Paid" : "Not paid"));
+
+        const { present, total } = attendanceStats(s, records);
+        const attTd = el("td", "", total ? `${present} / ${total} classes` : "—");
+
+        tr.append(nameTd, el("td", "", s.location), el("td", "", s.phone || "—"),
+            el("td", "", rupees(s.monthlyFee)), feeTd, attTd);
+        return tr;
+    }));
+    $("adStudentEmpty").hidden = shown.length > 0;
+    $("adStudentEmpty").textContent = students.length ? "No students match these filters." : "No students yet. Choose “+ Add student” to add your first student.";
+}
+[searchEl, locationFilterEl, statusFilterEl].forEach((c) => c.addEventListener("input", renderStudents));
+
+// ---------- Student drawer (add / edit / profile) ----------
+const drawer = $("adDrawer");
+const backdrop = $("adDrawerBackdrop");
+const form = $("adStudentForm");
+const formError = $("adFormError");
+fillSelect(form.elements.location, LOCATIONS, { blank: "Choose…" });
+fillSelect(form.elements.belt, BELTS, { blank: "—" });
+let editingId = null;
+let lastFocus = null;
+
+function closeDrawer() {
+    drawer.hidden = true;
+    backdrop.hidden = true;
+    document.body.classList.remove("ad-no-scroll");
+    if (lastFocus) lastFocus.focus();
+}
+$("adDrawerClose").addEventListener("click", closeDrawer);
+backdrop.addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !drawer.hidden) closeDrawer(); });
+
+function openDrawer() {
+    lastFocus = document.activeElement;
+    drawer.hidden = false;
+    backdrop.hidden = false;
+    document.body.classList.add("ad-no-scroll");
+    drawer.querySelector(".ad-drawer-body").scrollTop = 0;
+}
+
+$("adAddStudent").addEventListener("click", () => {
+    editingId = null;
+    form.reset();
+    form.elements.active.checked = true;
+    form.elements.joinDate.value = todayStr();
+    if (locationFilterEl.value) form.elements.location.value = locationFilterEl.value;
+    setStatus(formError, "");
+    $("adDrawerTitle").textContent = "Add student";
+    $("adFormSave").textContent = "Add student";
+    $("adProfileSummary").hidden = true;
+    $("adProfileHistory").hidden = true;
+    openDrawer();
+    form.elements.name.focus();
+});
+
+async function openStudent(id) {
+    const s = studentById(id);
+    if (!s) return;
+    editingId = id;
+    form.reset();
+    for (const name of ["name", "location", "batch", "phone", "parentName", "age", "belt", "monthlyFee", "joinDate", "address", "notes"]) {
+        form.elements[name].value = s[name] ?? "";
+    }
+    form.elements.active.checked = s.active !== false;
+    setStatus(formError, "");
+    $("adDrawerTitle").textContent = s.name;
+    $("adFormSave").textContent = "Save changes";
+
+    const summary = $("adProfileSummary");
+    summary.replaceChildren(
+        el("span", "ad-badge ad-badge-muted", s.location),
+        el("span", `ad-badge ${s.active === false ? "ad-badge-muted" : "ad-badge-ok"}`, s.active === false ? "Inactive" : "Active"),
+        el("span", "ad-sub", s.joinDate ? `Joined ${dateLabel(s.joinDate)} ${s.joinDate.slice(0, 4)}` : "")
+    );
+    summary.hidden = false;
+    $("adProfileHistory").hidden = false;
+    $("adProfileFees").replaceChildren(el("p", "ad-sub", "Loading…"));
+    $("adProfileAttendance").textContent = "Loading…";
+    openDrawer();
+
+    try {
+        const snap = await getDocs(query(collection(db, "fees"), where("studentId", "==", id)));
+        const byMonth = new Map(snap.docs.map((d) => [d.data().month, d.data()]));
+        if (editingId !== id) return;
+        $("adProfileFees").replaceChildren(...lastMonths(6).map((m) => {
+            const fee = byMonth.get(m);
+            const beforeJoining = !fee && s.joinDate && m < s.joinDate.slice(0, 7);
+            const box = el("div", `ad-month ${fee ? "is-paid" : beforeJoining ? "is-none" : ""}`);
+            box.append(el("strong", "", monthLabel(m, true)),
+                el("span", "", fee ? `${rupees(fee.amount)} · ${fee.method}` : beforeJoining ? "Not joined" : "Not paid"));
+            return box;
+        }));
+        const records = await attendanceFor(thisMonth());
+        if (editingId !== id) return;
+        const { present, total } = attendanceStats(s, records);
+        const dates = records.filter((r) => r.location === s.location && r.present?.includes(id)).map((r) => r.date).sort();
+        $("adProfileAttendance").textContent = total
+            ? `${present} of ${total} classes in ${monthLabel(thisMonth())}${dates.length ? ` · ${dates.map(dateLabel).join(", ")}` : ""}`
+            : `No classes recorded at ${s.location} in ${monthLabel(thisMonth())} yet.`;
+    } catch (error) {
+        $("adProfileFees").replaceChildren(el("p", "ad-sub", friendlyError(error)));
+        $("adProfileAttendance").textContent = "";
+    }
+}
+
+form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const f = form.elements;
+    const text = (name) => f[name].value.trim();
+    const data = {
+        name: text("name"),
+        location: f.location.value,
+        phone: text("phone"),
+        monthlyFee: Number(f.monthlyFee.value),
+        active: f.active.checked,
+        updatedAt: serverTimestamp()
+    };
+    for (const name of ["batch", "parentName", "belt", "joinDate", "address", "notes"]) {
+        if (text(name)) data[name] = text(name);
+    }
+    if (f.age.value !== "") data.age = Number(f.age.value);
+
+    const problem = !data.name ? "Enter the student's name."
+        : !LOCATIONS.includes(data.location) ? "Choose a location."
+        : !PHONE_PATTERN.test(data.phone) ? "Enter a valid phone number (digits, spaces, + or -)."
+        : (f.monthlyFee.value === "" || !Number.isInteger(data.monthlyFee) || data.monthlyFee < 0) ? "Enter the monthly fee as a whole number of rupees."
+        : (data.age !== undefined && (!Number.isInteger(data.age) || data.age < 3 || data.age > 100)) ? "Age must be between 3 and 100."
+        : "";
+    if (problem) {
+        setStatus(formError, problem, "error");
+        return;
+    }
+
+    const saveBtn = $("adFormSave");
+    saveBtn.disabled = true;
+    setStatus(formError, "Saving…", "info");
+    try {
+        const ref = editingId ? doc(db, "students", editingId) : doc(collection(db, "students"));
+        const existing = editingId ? studentById(editingId) : null;
+        data.createdAt = existing?.createdAt ?? serverTimestamp();
+        await setDoc(ref, data);
+        await loadStudents();
+        closeDrawer();
+        setStatus(appStatus, `${data.name} ${editingId ? "updated" : "added"}.`, "ok");
+        renderStudents();
+    } catch (error) {
+        setStatus(formError, friendlyError(error), "error");
+    } finally {
+        saveBtn.disabled = false;
+    }
+});
+
+// ---------- Attendance tab ----------
+const attDateEl = $("adAttDate");
+const attLocationEl = $("adAttLocation");
+fillSelect(attLocationEl, LOCATIONS);
+attDateEl.value = todayStr();
+attDateEl.max = todayStr();
+let attPresent = new Set();
+let attDirty = false;
+let attLoadToken = 0;
+
+function attStudents() {
+    return students.filter((s) => s.location === attLocationEl.value && s.active !== false);
+}
+
+function renderAttendance() {
+    const list = attStudents();
+    $("adAttList").replaceChildren(...list.map((s) => {
+        const btn = el("button", "ad-att-item");
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(attPresent.has(s.id)));
+        btn.append(el("span", "ad-att-tick", "✓"), el("span", "ad-att-name", s.name));
+        if (s.batch) btn.append(el("small", "", s.batch));
+        btn.addEventListener("click", () => {
+            if (attPresent.has(s.id)) attPresent.delete(s.id);
+            else attPresent.add(s.id);
+            attDirty = true;
+            renderAttendance();
+        });
+        return btn;
+    }));
+    $("adAttEmpty").hidden = list.length > 0;
+    const present = list.filter((s) => attPresent.has(s.id)).length;
+    $("adAttSummary").textContent = `${present} present · ${list.length - present} absent`;
+    $("adAttSave").disabled = !list.length;
+    if (attDirty) $("adAttSaved").textContent = "Not saved yet";
+}
+
+async function loadAttendanceSheet() {
+    if (attDirty && !confirm("You have attendance that is not saved. Discard it?")) return;
+    const token = ++attLoadToken;
+    attDirty = false;
+    attPresent = new Set();
+    $("adAttSaved").textContent = "Loading…";
+    renderAttendance();
+    try {
+        const snap = await getDoc(doc(db, "attendance", `${attDateEl.value}_${attLocationEl.value}`));
+        if (token !== attLoadToken) return;
+        attPresent = new Set(snap.exists() && Array.isArray(snap.data().present) ? snap.data().present : []);
+        $("adAttSaved").textContent = snap.exists() ? "Saved earlier – you can change it" : "Not taken yet for this class";
+        renderAttendance();
+    } catch (error) {
+        $("adAttSaved").textContent = "";
+        setStatus(appStatus, friendlyError(error), "error");
+    }
+}
+attDateEl.addEventListener("change", loadAttendanceSheet);
+attLocationEl.addEventListener("change", loadAttendanceSheet);
+$("adAttAll").addEventListener("click", () => { attStudents().forEach((s) => attPresent.add(s.id)); attDirty = true; renderAttendance(); });
+$("adAttNone").addEventListener("click", () => { attPresent.clear(); attDirty = true; renderAttendance(); });
+
+$("adAttSave").addEventListener("click", async () => {
+    const date = attDateEl.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > todayStr()) {
+        setStatus(appStatus, "Choose a valid class date (not in the future).", "error");
+        return;
+    }
+    const location = attLocationEl.value;
+    const ids = new Set(attStudents().map((s) => s.id));
+    const btn = $("adAttSave");
+    btn.disabled = true;
+    try {
+        await setDoc(doc(db, "attendance", `${date}_${location}`), {
+            date, location, present: [...attPresent].filter((id) => ids.has(id)), updatedAt: serverTimestamp()
+        });
+        attendanceCache.delete(date.slice(0, 7));
+        attDirty = false;
+        $("adAttSaved").textContent = `Saved ✓ ${dateLabel(date)} · ${location}`;
+        setStatus(appStatus, "Attendance saved.", "ok");
+    } catch (error) {
+        setStatus(appStatus, friendlyError(error), "error");
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+// ---------- Fees tab ----------
+const feeMonthEl = $("adFeeMonth");
+const feeLocationEl = $("adFeeLocation");
+const feeShowEl = $("adFeeShow");
+fillSelect(feeLocationEl, LOCATIONS, { all: "All locations" });
+feeMonthEl.value = thisMonth();
+
+async function renderFees() {
+    const month = feeMonthEl.value || thisMonth();
+    let fees;
+    try {
+        fees = await feesFor(month);
+    } catch (error) {
+        setStatus(appStatus, friendlyError(error), "error");
+        return;
+    }
+    const place = feeLocationEl.value;
+    // Active students, plus anyone who already paid for this month.
+    const inMonth = students.filter((s) => (s.active !== false || fees.has(s.id)) && (!place || s.location === place));
+    const paidList = inMonth.filter((s) => fees.has(s.id));
+    const collected = paidList.reduce((sum, s) => sum + Number(fees.get(s.id).amount || 0), 0);
+    const pending = inMonth.filter((s) => !fees.has(s.id)).reduce((sum, s) => sum + Number(s.monthlyFee || 0), 0);
+
+    const stat = (label, value, tone) => {
+        const box = el("div", `ad-stat ${tone || ""}`);
+        box.append(el("span", "", label), el("strong", "", value));
+        return box;
+    };
+    $("adFeeStats").replaceChildren(
+        stat("Paid", `${paidList.length} / ${inMonth.length}`),
+        stat("Collected", rupees(collected), "is-ok"),
+        stat("Pending", rupees(pending), pending ? "is-warn" : "")
+    );
+
+    const show = feeShowEl.value;
+    const rows = inMonth.filter((s) => show === "all" || (show === "paid") === fees.has(s.id));
+    $("adFeeList").replaceChildren(...rows.map((s) => feeRow(s, fees.get(s.id), month)));
+    $("adFeeEmpty").hidden = rows.length > 0;
+}
+
+function feeRow(s, fee, month) {
+    const row = el("div", `ad-fee-row ${fee ? "is-paid" : ""}`);
+    const who = el("div", "ad-fee-who");
+    who.append(el("strong", "", s.name), el("small", "", `${s.location} · ${s.phone || "no phone"} · ${rupees(s.monthlyFee)}/month`));
+    const action = el("div", "ad-fee-action");
+
+    if (fee) {
+        action.append(el("span", "ad-badge ad-badge-ok", `Paid ${rupees(fee.amount)} · ${fee.method} · ${dateLabel(fee.paidOn)}`));
+        const undo = el("button", "ad-btn ad-btn-ghost ad-btn-small", "Undo");
+        undo.type = "button";
+        undo.addEventListener("click", async () => {
+            if (!confirm(`Mark ${s.name}'s ${monthLabel(month)} fee as NOT paid?`)) return;
+            undo.disabled = true;
+            try {
+                await deleteDoc(doc(db, "fees", `${s.id}_${month}`));
+                feeCache.get(month)?.delete(s.id);
+                renderFees();
+            } catch (error) {
+                setStatus(appStatus, friendlyError(error), "error");
+                undo.disabled = false;
+            }
+        });
+        action.append(undo);
+    } else {
+        const amount = el("input", "ad-input ad-input-amount");
+        amount.type = "number";
+        amount.min = "0";
+        amount.step = "1";
+        amount.value = s.monthlyFee ?? "";
+        amount.setAttribute("aria-label", `Amount paid by ${s.name}`);
+        const method = el("select", "ad-input ad-input-method");
+        method.setAttribute("aria-label", "Payment method");
+        PAY_METHODS.forEach((m) => method.append(new Option(m, m)));
+        const pay = el("button", "ad-btn ad-btn-primary ad-btn-small", "Mark paid");
+        pay.type = "button";
+        pay.addEventListener("click", async () => {
+            const value = Number(amount.value);
+            if (amount.value === "" || !Number.isInteger(value) || value < 0) {
+                setStatus(appStatus, "Enter the amount as a whole number of rupees.", "error");
+                amount.focus();
+                return;
+            }
+            pay.disabled = true;
+            const record = { studentId: s.id, month, amount: value, method: method.value, paidOn: todayStr(), updatedAt: serverTimestamp() };
+            try {
+                await setDoc(doc(db, "fees", `${s.id}_${month}`), record);
+                (await feesFor(month)).set(s.id, record);
+                setStatus(appStatus, `${s.name}: ${monthLabel(month)} fee marked paid.`, "ok");
+                renderFees();
+            } catch (error) {
+                setStatus(appStatus, friendlyError(error), "error");
+                pay.disabled = false;
+            }
+        });
+        action.append(el("span", "ad-badge ad-badge-warn", "Not paid"), amount, method, pay);
+    }
+    row.append(who, action);
+    return row;
+}
+[feeMonthEl, feeLocationEl, feeShowEl].forEach((c) => c.addEventListener("change", renderFees));
+
+// ---------- sign in / admin check ----------
+const gateEl = $("adGate");
+const appEl = $("adApp");
+const gateStatus = $("adGateStatus");
+const googleBtn = $("adGoogle");
+const provider = new GoogleAuthProvider();
+provider.setCustomParameters({ prompt: "select_account" });
+
+googleBtn.addEventListener("click", async () => {
+    googleBtn.disabled = true;
+    setStatus(gateStatus, "Opening Google sign-in…");
+    try {
+        await signInWithPopup(auth, provider);
+    } catch (error) {
+        if (error?.code === "auth/popup-blocked") {
+            await signInWithRedirect(auth, provider).catch(() => {});
+            return;
+        }
+        setStatus(gateStatus, error?.code === "auth/popup-closed-by-user" ? "Sign-in was cancelled." : "Could not sign in. Please try again.", "error");
+    } finally {
+        googleBtn.disabled = false;
+    }
+});
+$("adSignOut").addEventListener("click", () => signOut(auth));
+$("adCopyUid").addEventListener("click", async () => {
+    try {
+        await navigator.clipboard.writeText($("adUid").textContent);
+        $("adCopyUid").textContent = "Copied";
+    } catch {
+        $("adCopyUid").textContent = "Select and copy";
+    }
+});
+
+function showGate({ signedIn, notAdmin, message }) {
+    appEl.hidden = true;
+    gateEl.hidden = false;
+    googleBtn.hidden = signedIn;
+    $("adNotAdmin").hidden = !notAdmin;
+    $("adGateText").textContent = signedIn ? "Checking admin access…" : "Only DMA Silambam admins can open this page.";
+    if (notAdmin) $("adGateText").textContent = "";
+    setStatus(gateStatus, message || "", message ? "error" : "info");
+}
+
+onAuthStateChanged(auth, async (user) => {
+    $("adUser").hidden = !user;
+    $("adUserEmail").textContent = user?.email || "";
+    if (!user) {
+        showGate({ signedIn: false });
+        return;
+    }
+    showGate({ signedIn: true });
+    $("adUid").textContent = user.uid;
+
+    let isAdmin = false;
+    try {
+        isAdmin = (await getDoc(doc(db, "admins", user.uid))).exists();
+    } catch (error) {
+        if (error?.code !== "permission-denied") {
+            showGate({ signedIn: true, message: friendlyError(error) });
+            return;
+        }
+    }
+    if (!isAdmin) {
+        showGate({ signedIn: true, notAdmin: true });
+        return;
+    }
+
+    try {
+        await loadStudents();
+    } catch (error) {
+        showGate({ signedIn: true, message: friendlyError(error) });
+        return;
+    }
+    gateEl.hidden = true;
+    appEl.hidden = false;
+    showTab("students");
+});
+
+window.addEventListener("beforeunload", (e) => {
+    if (attDirty) e.preventDefault();
+});
