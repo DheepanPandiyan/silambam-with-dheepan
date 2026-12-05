@@ -651,7 +651,7 @@ function feeMessage(s, fee, month) {
         return [
             `Fees received for ${s.name} for ${monthName} month, amount ${amount}, and bill given to your child. Thank you!`,
             `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} பெற்றுக்கொண்டோம். அதற்கான ரசீது உங்கள் குழந்தையிடம் கொடுக்கப்பட்டுள்ளது. நன்றி!`,
-            "– DMA Silambam"
+            "– Dheepan Master"
         ].join("\n\n");
     }
     const amount = rupees(s.monthlyFee);
@@ -660,7 +660,7 @@ function feeMessage(s, fee, month) {
             + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
         `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} இன்னும் செலுத்தப்படவில்லை. `
             + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
-        "– DMA Silambam"
+        "– Dheepan Master"
     ].join("\n\n");
 }
 
@@ -825,7 +825,7 @@ function beltMessage(s, record, due, event) {
             info.dress
                 ? `${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${rupees(beltPart)} மற்றும் கராத்தே உடை கட்டணம் ${rupees(DRESS_FEE)}, மொத்தம் ${total} பெற்றுக்கொண்டோம். நன்றி!`
                 : `${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${total} பெற்றுக்கொண்டோம். நன்றி!`,
-            "– DMA Silambam"
+            "– Dheepan Master"
         ].join("\n\n");
     }
     const bill = info.dress
@@ -839,7 +839,7 @@ function beltMessage(s, record, due, event) {
             + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
         `${s.name} – ${tamilMonth} மாத பெல்ட் கட்டணம் இன்னும் செலுத்தப்படவில்லை. நீங்கள் செலுத்த வேண்டிய தொகை ${total}${tamilBill}. `
             + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
-        "– DMA Silambam"
+        "– Dheepan Master"
     ].join("\n\n");
 }
 
