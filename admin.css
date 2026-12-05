@@ -634,6 +634,18 @@ textarea.ad-input {
 .ad-input-method {
     width: 90px;
 }
+.ad-belt-dress {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+.ad-belt-dress input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--gold);
+}
 
 /* Drawer */
 .ad-drawer-backdrop {

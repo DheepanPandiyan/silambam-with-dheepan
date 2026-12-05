@@ -66,6 +66,7 @@
             <button type="button" role="tab" class="ad-tab" data-tab="students" aria-selected="true">Students</button>
             <button type="button" role="tab" class="ad-tab" data-tab="attendance" aria-selected="false">Attendance</button>
             <button type="button" role="tab" class="ad-tab" data-tab="fees" aria-selected="false">Monthly Fees</button>
+            <button type="button" role="tab" class="ad-tab" data-tab="belt" aria-selected="false">Belt Fees</button>
         </nav>
 
         <p id="adAppStatus" class="ad-status ad-app-status" role="status" aria-live="polite"></p>
@@ -156,6 +157,31 @@
             <div class="ad-stats" id="adFeeStats"></div>
             <div id="adFeeList" class="ad-fee-list"></div>
             <p class="ad-empty" id="adFeeEmpty" hidden>No students to show.</p>
+        </section>
+
+        <!-- Belt fees -->
+        <section class="ad-panel" data-panel="belt" role="tabpanel" aria-label="Belt fee collection" hidden>
+            <div class="ad-panel-head">
+                <div>
+                    <h2>Belt fee collection</h2>
+                    <p class="ad-sub">White → Yellow ₹1,600 (karate dress ₹800 + belt ₹800) · Yellow → Orange ₹900 · Orange → Green ₹1,000 · Green → Blue ₹1,100. Students with no belt set are counted as White.</p>
+                </div>
+            </div>
+            <div class="ad-filters">
+                <label class="ad-field-inline">Function date <input type="date" id="adBeltEvent" class="ad-input"></label>
+                <label class="ad-field-inline">Location <select id="adBeltLocation" class="ad-input"></select></label>
+                <select id="adBeltFilter" class="ad-input" aria-label="Belt">
+                    <option value="">All belts</option>
+                </select>
+                <select id="adBeltShow" class="ad-input" aria-label="Show">
+                    <option value="all">Everyone</option>
+                    <option value="unpaid">Not paid</option>
+                    <option value="paid">Paid</option>
+                </select>
+            </div>
+            <div class="ad-stats" id="adBeltStats"></div>
+            <div id="adBeltList" class="ad-fee-list"></div>
+            <p class="ad-empty" id="adBeltEmpty" hidden>No students to show.</p>
         </section>
     </div>
 

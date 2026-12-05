@@ -203,6 +203,7 @@ function showTab(name) {
     if (name === "students") renderStudents();
     if (name === "attendance") loadAttendanceSheet();
     if (name === "fees") renderFees();
+    if (name === "belt") renderBeltFees();
 }
 tabs.forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
 
@@ -437,12 +438,17 @@ async function deleteStudent(id) {
     if (!s || statusOf(s) !== "discontinued") return;
     if (!confirm(`Permanently delete ${s.name} and their fee records? This cannot be undone.`)) return;
     try {
-        const fees = await getDocs(query(collection(db, "fees"), where("studentId", "==", id)));
+        const [fees, beltFees] = await Promise.all([
+            getDocs(query(collection(db, "fees"), where("studentId", "==", id))),
+            getDocs(query(collection(db, "beltFees"), where("studentId", "==", id)))
+        ]);
         const batch = writeBatch(db);
         fees.docs.forEach((d) => batch.delete(d.ref));
+        beltFees.docs.forEach((d) => batch.delete(d.ref));
         batch.delete(doc(db, "students", id));
         await batch.commit();
         feeCache.clear();
+        beltCache.clear();
         await loadStudents();
         closeDrawer();
         setStatus(appStatus, `${s.name} was deleted.`, "ok");
@@ -724,6 +730,195 @@ function feeRow(s, fee, month) {
     return row;
 }
 [feeMonthEl, feeLocationEl, feeShowEl].forEach((c) => c.addEventListener("change", renderFees));
+
+// ---------- Belt Fees tab ----------
+// Fee to move up one belt at a belt function. White belt students also buy the karate dress.
+const DRESS_FEE = 800;
+const BELT_STEPS = {
+    White: { to: "Yellow", fee: 800, dress: true },
+    Yellow: { to: "Orange", fee: 900 },
+    Orange: { to: "Green", fee: 1000 },
+    Green: { to: "Blue", fee: 1100 }
+};
+const TAMIL_BELTS = { White: "வெள்ளை", Yellow: "மஞ்சள்", Orange: "ஆரஞ்சு", Green: "பச்சை", Blue: "நீல" };
+const DEFAULT_BELT_EVENT = "2026-12-25";
+const beltCache = new Map();        // event date -> Map(studentId -> belt fee doc)
+const beltEventEl = $("adBeltEvent");
+const beltLocationEl = $("adBeltLocation");
+const beltFilterEl = $("adBeltFilter");
+const beltShowEl = $("adBeltShow");
+beltEventEl.value = DEFAULT_BELT_EVENT;
+fillSelect(beltLocationEl, LOCATIONS, { all: "All locations" });
+Object.keys(BELT_STEPS).forEach((b) => beltFilterEl.append(new Option(`${b} → ${BELT_STEPS[b].to}`, b)));
+
+// A student with no belt recorded is counted as White.
+const currentBelt = (s) => s.belt || "White";
+function beltDue(s, { dress } = {}) {
+    const step = BELT_STEPS[currentBelt(s)];
+    if (!step) return null;
+    const withDress = Boolean(step.dress) && dress !== false;
+    return { from: currentBelt(s), to: step.to, belt: step.fee, dress: withDress, total: step.fee + (withDress ? DRESS_FEE : 0) };
+}
+function beltDueText(due) {
+    return due.dress ? `${rupees(due.total)} (dress ${rupees(DRESS_FEE)} + belt ${rupees(due.belt)})` : rupees(due.total);
+}
+
+async function beltFeesFor(event) {
+    if (beltCache.has(event)) return beltCache.get(event);
+    const snap = await getDocs(query(collection(db, "beltFees"), where("event", "==", event)));
+    const map = new Map(snap.docs.map((d) => [d.data().studentId, d.data()]));
+    beltCache.set(event, map);
+    return map;
+}
+
+async function renderBeltFees() {
+    const event = beltEventEl.value || DEFAULT_BELT_EVENT;
+    let paid;
+    try {
+        paid = await beltFeesFor(event);
+    } catch (error) {
+        setStatus(appStatus, friendlyError(error), "error");
+        return;
+    }
+    const place = beltLocationEl.value;
+    const beltFilter = beltFilterEl.value;
+    // Students who are not discontinued and can move up a belt, plus anyone who already paid.
+    const list = students.filter((s) => ((statusOf(s) !== "discontinued" && beltDue(s)) || paid.has(s.id))
+        && (!place || s.location === place)
+        && (!beltFilter || (paid.get(s.id)?.fromBelt || currentBelt(s)) === beltFilter));
+    const paidList = list.filter((s) => paid.has(s.id));
+    const collected = paidList.reduce((sum, s) => sum + Number(paid.get(s.id).amount || 0), 0);
+    const pending = list.filter((s) => !paid.has(s.id)).reduce((sum, s) => sum + (beltDue(s)?.total || 0), 0);
+    const stat = (label, value, tone) => {
+        const box = el("div", `ad-stat ${tone || ""}`);
+        box.append(el("span", "", label), el("strong", "", value));
+        return box;
+    };
+    $("adBeltStats").replaceChildren(
+        stat("Paid", `${paidList.length} / ${list.length}`),
+        stat("Collected", rupees(collected), "is-ok"),
+        stat("Pending", rupees(pending), pending ? "is-warn" : "")
+    );
+    const show = beltShowEl.value;
+    const rows = list.filter((s) => show === "all" || (show === "paid") === paid.has(s.id));
+    $("adBeltList").replaceChildren(...rows.map((s) => beltRow(s, paid.get(s.id), event)));
+    $("adBeltEmpty").hidden = rows.length > 0;
+}
+
+// WhatsApp messages on the Belt Fees page: English, then Tamil.
+function beltMessage(s, record, due, event) {
+    const [, m, d] = event.split("-").map(Number);
+    const day = `${d} ${monthLabel(event.slice(0, 7)).split(" ")[0]}`;
+    const tamilDay = `${d} ${TAMIL_MONTHS[m - 1]}`;
+    if (record) {
+        const amount = rupees(record.amount);
+        return [
+            `Belt function fees received for ${s.name} (${record.fromBelt} to ${record.toBelt} belt), amount ${amount}. Thank you!`,
+            `${s.name} – ${TAMIL_BELTS[record.toBelt] || record.toBelt} பெல்ட் கட்டணம் ${amount} பெற்றுக்கொண்டோம். நன்றி!`,
+            "– DMA Silambam"
+        ].join("\n\n");
+    }
+    const amount = rupees(due.total);
+    const tamilBelt = TAMIL_BELTS[due.to];
+    return [
+        `Belt function on ${day}: ${s.name}'s ${due.to} belt fee of ${amount}${due.dress ? ` (including karate dress ${rupees(DRESS_FEE)})` : ""} is pending to pay. `
+            + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
+        `${tamilDay} பெல்ட் விழா: ${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${amount}${due.dress ? ` (கராத்தே உடை ${rupees(DRESS_FEE)} உட்பட)` : ""} இன்னும் செலுத்தப்படவில்லை. `
+            + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
+        "– DMA Silambam"
+    ].join("\n\n");
+}
+
+function beltRow(s, record, event) {
+    const row = el("div", `ad-fee-row ${record ? "is-paid" : ""}`);
+    const who = el("div", "ad-fee-who");
+    const due = beltDue(s);
+    const details = el("small");
+    const phoneSlot = el("span");
+    who.append(el("strong", "", s.name), details, phoneSlot);
+    const showDetails = (d) => {
+        const step = record ? `${record.fromBelt} → ${record.toBelt}` : `${d.from} → ${d.to}${s.belt ? "" : " (no belt set)"}`;
+        details.textContent = `${s.location} · ${step}${record ? "" : ` · ${beltDueText(d)}`}`;
+        if (s.phone) phoneSlot.replaceChildren(phoneLinks(s.phone, { message: beltMessage(s, record, d, event) }));
+        else details.append(" · no phone");
+    };
+    showDetails(due);
+    const action = el("div", "ad-fee-action");
+
+    if (record) {
+        action.append(el("span", "ad-badge ad-badge-ok",
+            `Paid ${rupees(record.amount)}${record.dress ? " · with dress" : ""} · ${record.method} · ${dateLabel(record.paidOn)}`));
+        const undo = el("button", "ad-btn ad-btn-ghost ad-btn-small", "Undo");
+        undo.type = "button";
+        undo.addEventListener("click", async () => {
+            if (!confirm(`Mark ${s.name}'s belt fee as NOT paid?`)) return;
+            undo.disabled = true;
+            try {
+                await deleteDoc(doc(db, "beltFees", `${event}_${s.id}`));
+                beltCache.get(event)?.delete(s.id);
+                renderBeltFees();
+            } catch (error) {
+                setStatus(appStatus, friendlyError(error), "error");
+                undo.disabled = false;
+            }
+        });
+        action.append(undo);
+    } else {
+        let current = due;
+        const amount = el("input", "ad-input ad-input-amount");
+        amount.type = "number";
+        amount.min = "0";
+        amount.step = "1";
+        amount.value = due.total;
+        amount.setAttribute("aria-label", `Amount paid by ${s.name}`);
+        action.append(el("span", "ad-badge ad-badge-warn", "Not paid"));
+        if (BELT_STEPS[due.from].dress) {
+            // Untick if the student already has a karate dress.
+            const label = el("label", "ad-check ad-belt-dress");
+            const box = el("input");
+            box.type = "checkbox";
+            box.checked = true;
+            label.append(box, ` Dress ${rupees(DRESS_FEE)}`);
+            box.addEventListener("change", () => {
+                current = beltDue(s, { dress: box.checked });
+                amount.value = current.total;
+                showDetails(current);
+            });
+            action.append(label);
+        }
+        const method = el("select", "ad-input ad-input-method");
+        method.setAttribute("aria-label", "Payment method");
+        PAY_METHODS.forEach((m) => method.append(new Option(m, m)));
+        const pay = el("button", "ad-btn ad-btn-primary ad-btn-small", "Mark paid");
+        pay.type = "button";
+        pay.addEventListener("click", async () => {
+            const value = Number(amount.value);
+            if (amount.value === "" || !Number.isInteger(value) || value < 0) {
+                setStatus(appStatus, "Enter the amount as a whole number of rupees.", "error");
+                amount.focus();
+                return;
+            }
+            pay.disabled = true;
+            const data = {
+                studentId: s.id, event, fromBelt: current.from, toBelt: current.to, dress: current.dress,
+                amount: value, method: method.value, paidOn: todayStr(), updatedAt: serverTimestamp()
+            };
+            try {
+                await setDoc(doc(db, "beltFees", `${event}_${s.id}`), data);
+                (await beltFeesFor(event)).set(s.id, data);
+                setStatus(appStatus, `${s.name}: belt fee marked paid.`, "ok");
+                renderBeltFees();
+            } catch (error) {
+                setStatus(appStatus, friendlyError(error), "error");
+                pay.disabled = false;
+            }
+        });
+        action.append(amount, method, pay);
+    }
+    row.append(who, action);
+    return row;
+}
+[beltEventEl, beltLocationEl, beltFilterEl, beltShowEl].forEach((c) => c.addEventListener("change", renderBeltFees));
 
 // ---------- sign in / admin check ----------
 // Admins sign in with a mobile number and password. Firebase Authentication
