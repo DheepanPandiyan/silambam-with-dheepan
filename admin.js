@@ -18,6 +18,9 @@ const LOCATIONS = ["Arimalam", "Keelapaniyour", "Onangudi", "Online", "Other"];
 const BELTS = ["White", "Yellow", "Orange", "Green", "Blue", "Purple", "Brown", "Black", "Other"];
 const PAY_METHODS = ["Cash", "UPI", "Bank"];
 const PHONE_PATTERN = /^[+0-9 ()-]{7,20}$/;
+// Student form fields that are copied straight from a record into the form.
+const FORM_FIELDS = ["name", "rollNo", "location", "batch", "phone", "phone2", "parentName", "age", "belt",
+    "monthlyFee", "joinDate", "dateOfBirth", "school", "tshirtSize", "address", "notes"];
 
 const $ = (id) => document.getElementById(id);
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -85,11 +88,23 @@ const appStatus = $("adAppStatus");
 function studentById(id) {
     return students.find((s) => s.id === id);
 }
+// regular / irregular / discontinued (older records only have `active`).
+const statusOf = (s) => s.status || (s.active === false ? "discontinued" : "regular");
+const isFree = (s) => s.feeType === "free";
+function ageOf(s) {
+    if (s.dateOfBirth) {
+        const [y, m, d] = s.dateOfBirth.split("-").map(Number);
+        const now = new Date();
+        return now.getFullYear() - y - ((now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) ? 1 : 0);
+    }
+    return Number.isInteger(s.age) ? s.age : null;
+}
 
 async function loadStudents() {
     const snap = await getDocs(collection(db, "students"));
+    const roll = (s) => (/^\d+$/.test(s.rollNo || "") ? Number(s.rollNo) : Infinity);
     students = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        .sort((a, b) => roll(a) - roll(b) || String(a.name).localeCompare(String(b.name)));
 }
 
 async function feesFor(month, { refresh = false } = {}) {
@@ -151,8 +166,13 @@ async function renderStudents() {
     const status = statusFilterEl.value;
     const shown = students.filter((s) =>
         (!place || s.location === place)
-        && (status === "all" || (status === "active" ? s.active !== false : s.active === false))
-        && (!term || String(s.name).toLowerCase().includes(term) || String(s.phone || "").replace(/\s/g, "").includes(term.replace(/\s/g, ""))));
+        && (status === "all"
+            || (status === "active" && s.active !== false)
+            || (status === "inactive" && s.active === false)
+            || ((status === "regular" || status === "irregular") && statusOf(s) === status))
+        && (!term || String(s.name).toLowerCase().includes(term)
+            || String(s.rollNo || "") === term
+            || [s.phone, s.phone2].some((p) => p && String(p).replace(/\s/g, "").includes(term.replace(/\s/g, "")))));
 
     const activeCount = students.filter((s) => s.active !== false).length;
     $("adStudentCount").textContent = `${activeCount} active · ${students.length} total`;
@@ -165,18 +185,22 @@ async function renderStudents() {
 
         const nameTd = el("td");
         nameTd.append(el("strong", "", s.name));
-        if (s.active === false) nameTd.append(el("span", "ad-badge ad-badge-muted", "Inactive"));
-        if (s.batch) nameTd.append(el("small", "ad-cell-sub", s.batch));
+        const st = statusOf(s);
+        if (st === "discontinued") nameTd.append(el("span", "ad-badge ad-badge-muted", "Discontinued"));
+        if (st === "irregular") nameTd.append(el("span", "ad-badge ad-badge-amber", "Irregular"));
+        const sub = [s.belt && `${s.belt} belt`, s.batch].filter(Boolean).join(" · ");
+        if (sub) nameTd.append(el("small", "ad-cell-sub", sub));
 
         const paid = fees.get(s.id);
         const feeTd = el("td");
-        feeTd.append(el("span", `ad-badge ${paid ? "ad-badge-ok" : "ad-badge-warn"}`, paid ? "Paid" : "Not paid"));
+        if (isFree(s) && !paid) feeTd.append(el("span", "ad-badge ad-badge-muted", "Free"));
+        else feeTd.append(el("span", `ad-badge ${paid ? "ad-badge-ok" : "ad-badge-warn"}`, paid ? "Paid" : "Not paid"));
 
         const { present, total } = attendanceStats(s, records);
         const attTd = el("td", "", total ? `${present} / ${total} classes` : "—");
 
-        tr.append(nameTd, el("td", "", s.location), el("td", "", s.phone || "—"),
-            el("td", "", rupees(s.monthlyFee)), feeTd, attTd);
+        tr.append(el("td", "ad-cell-roll", s.rollNo || "—"), nameTd, el("td", "", s.location), el("td", "", s.phone || "—"),
+            el("td", "", isFree(s) ? "Free" : rupees(s.monthlyFee)), feeTd, attTd);
         return tr;
     }));
     $("adStudentEmpty").hidden = shown.length > 0;
@@ -193,6 +217,14 @@ fillSelect(form.elements.location, LOCATIONS, { blank: "Choose…" });
 fillSelect(form.elements.belt, BELTS, { blank: "—" });
 let editingId = null;
 let lastFocus = null;
+
+// Free students pay nothing: lock the fee box at 0.
+function syncFeeType() {
+    const free = form.elements.feeType.value === "free";
+    form.elements.monthlyFee.disabled = free;
+    if (free) form.elements.monthlyFee.value = "0";
+}
+form.elements.feeType.addEventListener("change", syncFeeType);
 
 function closeDrawer() {
     drawer.hidden = true;
@@ -215,8 +247,12 @@ function openDrawer() {
 $("adAddStudent").addEventListener("click", () => {
     editingId = null;
     form.reset();
-    form.elements.active.checked = true;
+    form.elements.status.value = "regular";
+    form.elements.feeType.value = "paid";
+    syncFeeType();
     form.elements.joinDate.value = todayStr();
+    const rolls = students.map((x) => Number(x.rollNo)).filter(Number.isInteger);
+    form.elements.rollNo.value = rolls.length ? String(Math.max(...rolls) + 1) : "";
     if (locationFilterEl.value) form.elements.location.value = locationFilterEl.value;
     setStatus(formError, "");
     $("adDrawerTitle").textContent = "Add student";
@@ -232,19 +268,25 @@ async function openStudent(id) {
     if (!s) return;
     editingId = id;
     form.reset();
-    for (const name of ["name", "location", "batch", "phone", "parentName", "age", "belt", "monthlyFee", "joinDate", "address", "notes"]) {
+    for (const name of FORM_FIELDS) {
         form.elements[name].value = s[name] ?? "";
     }
-    form.elements.active.checked = s.active !== false;
+    form.elements.status.value = statusOf(s);
+    form.elements.feeType.value = isFree(s) ? "free" : "paid";
+    syncFeeType();
     setStatus(formError, "");
     $("adDrawerTitle").textContent = s.name;
     $("adFormSave").textContent = "Save changes";
 
     const summary = $("adProfileSummary");
+    const st = statusOf(s);
+    const age = ageOf(s);
     summary.replaceChildren(
+        el("span", "ad-badge ad-badge-muted", s.rollNo ? `Roll ${s.rollNo}` : "No roll no."),
         el("span", "ad-badge ad-badge-muted", s.location),
-        el("span", `ad-badge ${s.active === false ? "ad-badge-muted" : "ad-badge-ok"}`, s.active === false ? "Inactive" : "Active"),
-        el("span", "ad-sub", s.joinDate ? `Joined ${dateLabel(s.joinDate)} ${s.joinDate.slice(0, 4)}` : "")
+        el("span", `ad-badge ${st === "regular" ? "ad-badge-ok" : st === "irregular" ? "ad-badge-amber" : "ad-badge-muted"}`, st[0].toUpperCase() + st.slice(1)),
+        el("span", "ad-badge ad-badge-muted", isFree(s) ? "Free" : `${rupees(s.monthlyFee)}/month`),
+        el("span", "ad-sub", [age !== null && `${age} yrs`, s.joinDate && `Joined ${dateLabel(s.joinDate)} ${s.joinDate.slice(0, 4)}`].filter(Boolean).join(" · "))
     );
     summary.hidden = false;
     $("adProfileHistory").hidden = false;
@@ -284,21 +326,25 @@ form.addEventListener("submit", async (event) => {
     const data = {
         name: text("name"),
         location: f.location.value,
-        phone: text("phone"),
-        monthlyFee: Number(f.monthlyFee.value),
-        active: f.active.checked,
+        status: f.status.value,
+        active: f.status.value !== "discontinued",
+        feeType: f.feeType.value,
+        monthlyFee: f.feeType.value === "free" ? 0 : Number(f.monthlyFee.value),
         updatedAt: serverTimestamp()
     };
-    for (const name of ["batch", "parentName", "belt", "joinDate", "address", "notes"]) {
+    for (const name of ["rollNo", "phone", "phone2", "batch", "parentName", "belt", "joinDate", "dateOfBirth", "school", "tshirtSize", "address", "notes"]) {
         if (text(name)) data[name] = text(name);
     }
     if (f.age.value !== "") data.age = Number(f.age.value);
 
     const problem = !data.name ? "Enter the student's name."
         : !LOCATIONS.includes(data.location) ? "Choose a location."
-        : !PHONE_PATTERN.test(data.phone) ? "Enter a valid phone number (digits, spaces, + or -)."
-        : (f.monthlyFee.value === "" || !Number.isInteger(data.monthlyFee) || data.monthlyFee < 0) ? "Enter the monthly fee as a whole number of rupees."
+        : (data.phone && !PHONE_PATTERN.test(data.phone)) ? "Enter a valid WhatsApp number (digits, spaces, + or -)."
+        : (data.phone2 && !PHONE_PATTERN.test(data.phone2)) ? "Enter a valid second number (digits, spaces, + or -)."
+        : (data.rollNo && !/^[0-9A-Za-z-]{1,10}$/.test(data.rollNo)) ? "Roll no. can only have letters, numbers or -."
+        : (data.feeType === "paid" && (f.monthlyFee.value === "" || !Number.isInteger(data.monthlyFee) || data.monthlyFee < 0)) ? "Enter the monthly fee as a whole number of rupees."
         : (data.age !== undefined && (!Number.isInteger(data.age) || data.age < 3 || data.age > 100)) ? "Age must be between 3 and 100."
+        : (data.dateOfBirth && data.dateOfBirth > todayStr()) ? "Date of birth can't be in the future."
         : "";
     if (problem) {
         setStatus(formError, problem, "error");
@@ -427,7 +473,8 @@ async function renderFees() {
     }
     const place = feeLocationEl.value;
     // Active students, plus anyone who already paid for this month.
-    const inMonth = students.filter((s) => (s.active !== false || fees.has(s.id)) && (!place || s.location === place));
+    // Free students are left out unless a payment was recorded anyway.
+    const inMonth = students.filter((s) => ((s.active !== false && !isFree(s)) || fees.has(s.id)) && (!place || s.location === place));
     const paidList = inMonth.filter((s) => fees.has(s.id));
     const collected = paidList.reduce((sum, s) => sum + Number(fees.get(s.id).amount || 0), 0);
     const pending = inMonth.filter((s) => !fees.has(s.id)).reduce((sum, s) => sum + Number(s.monthlyFee || 0), 0);

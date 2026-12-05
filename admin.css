@@ -359,6 +359,17 @@ textarea.ad-input {
 .ad-badge-ok { background: rgba(46, 160, 67, 0.18); color: #56d364; }
 .ad-badge-warn { background: rgba(248, 81, 73, 0.15); color: #ff7b72; }
 .ad-badge-muted { background: rgba(230, 237, 243, 0.1); color: var(--muted); }
+.ad-badge-amber { background: rgba(210, 153, 34, 0.16); color: #e3b341; }
+.ad-cell-roll {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.ad-form .ad-form-row-name {
+    grid-template-columns: 2fr 1fr;
+}
+.ad-input:disabled {
+    opacity: 0.55;
+}
 
 /* Students table */
 .ad-table-wrap {

@@ -74,11 +74,13 @@
                 <button type="button" class="ad-btn ad-btn-primary" id="adAddStudent">+ Add student</button>
             </div>
             <div class="ad-filters">
-                <input type="search" id="adStudentSearch" class="ad-input" placeholder="Search name or phone" aria-label="Search students">
+                <input type="search" id="adStudentSearch" class="ad-input" placeholder="Search name, roll no. or phone" aria-label="Search students">
                 <select id="adStudentLocation" class="ad-input" aria-label="Filter by location"></select>
                 <select id="adStudentStatus" class="ad-input" aria-label="Filter by status">
                     <option value="active">Active students</option>
-                    <option value="inactive">Inactive students</option>
+                    <option value="regular">Regular only</option>
+                    <option value="irregular">Irregular only</option>
+                    <option value="inactive">Discontinued</option>
                     <option value="all">All students</option>
                 </select>
             </div>
@@ -86,6 +88,7 @@
                 <table class="ad-table">
                     <thead>
                         <tr>
+                            <th>Roll</th>
                             <th>Name</th>
                             <th>Location</th>
                             <th>Phone</th>
@@ -167,26 +170,47 @@
             </div>
             <form id="adStudentForm" class="ad-form" novalidate>
                 <h3>Details</h3>
-                <label>Full name *<input name="name" class="ad-input" required maxlength="100" autocomplete="off"></label>
+                <div class="ad-form-row ad-form-row-name">
+                    <label>Full name *<input name="name" class="ad-input" required maxlength="100" autocomplete="off"></label>
+                    <label>Roll no.<input name="rollNo" class="ad-input" maxlength="10" inputmode="numeric"></label>
+                </div>
                 <div class="ad-form-row">
                     <label>Location *<select name="location" class="ad-input" required></select></label>
                     <label>Batch / timing<input name="batch" class="ad-input" maxlength="60" placeholder="e.g. Sat 6 PM"></label>
                 </div>
                 <div class="ad-form-row">
-                    <label>Phone (WhatsApp) *<input name="phone" class="ad-input" required inputmode="tel" maxlength="20" placeholder="+91 98765 43210"></label>
-                    <label>Parent / guardian<input name="parentName" class="ad-input" maxlength="100"></label>
-                </div>
-                <div class="ad-form-row">
-                    <label>Age<input name="age" type="number" min="3" max="100" class="ad-input"></label>
+                    <label>Status *<select name="status" class="ad-input" required>
+                        <option value="regular">Regular</option>
+                        <option value="irregular">Irregular</option>
+                        <option value="discontinued">Discontinued</option>
+                    </select></label>
                     <label>Belt / level<select name="belt" class="ad-input"></select></label>
                 </div>
                 <div class="ad-form-row">
+                    <label>WhatsApp number<input name="phone" class="ad-input" inputmode="tel" maxlength="20" placeholder="+91 98765 43210"></label>
+                    <label>Second number<input name="phone2" class="ad-input" inputmode="tel" maxlength="20"></label>
+                </div>
+                <div class="ad-form-row">
+                    <label>Fee type *<select name="feeType" class="ad-input" required>
+                        <option value="paid">Paid</option>
+                        <option value="free">Free</option>
+                    </select></label>
                     <label>Monthly fee (₹) *<input name="monthlyFee" type="number" min="0" max="100000" step="1" class="ad-input" required></label>
+                </div>
+                <div class="ad-form-row">
+                    <label>Date of birth<input name="dateOfBirth" type="date" class="ad-input"></label>
+                    <label>Age (if no date of birth)<input name="age" type="number" min="3" max="100" class="ad-input"></label>
+                </div>
+                <div class="ad-form-row">
+                    <label>School<input name="school" class="ad-input" maxlength="100"></label>
+                    <label>T-shirt size<input name="tshirtSize" class="ad-input" maxlength="10"></label>
+                </div>
+                <div class="ad-form-row">
+                    <label>Parent / guardian<input name="parentName" class="ad-input" maxlength="100"></label>
                     <label>Joined on<input name="joinDate" type="date" class="ad-input"></label>
                 </div>
                 <label>Address<input name="address" class="ad-input" maxlength="200"></label>
                 <label>Notes<textarea name="notes" class="ad-input" rows="3" maxlength="1000"></textarea></label>
-                <label class="ad-check"><input type="checkbox" name="active" checked> Active student (still attending)</label>
                 <p id="adFormError" class="ad-status" data-tone="error" role="alert"></p>
                 <div class="ad-form-actions">
                     <button type="submit" class="ad-btn ad-btn-primary" id="adFormSave">Save student</button>
