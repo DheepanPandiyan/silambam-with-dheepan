@@ -54,6 +54,46 @@ function lastMonths(count) {
 }
 const rupees = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 
+// ---------- tap to call / WhatsApp ----------
+const ICON_CALL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>';
+const ICON_WA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.15l-.3-.18-3 .78.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.25-.12-1.47-.72-1.7-.8-.22-.09-.39-.13-.55.12-.17.25-.64.8-.78.97-.15.16-.29.18-.54.06a6.7 6.7 0 0 1-3.34-2.92c-.25-.43.25-.4.72-1.34.08-.16.04-.3-.02-.43-.06-.12-.55-1.33-.76-1.82-.2-.48-.4-.41-.55-.42h-.47a.9.9 0 0 0-.65.3 2.7 2.7 0 0 0-.85 2.02 4.7 4.7 0 0 0 1 2.5 10.8 10.8 0 0 0 4.13 3.65c1.54.66 2.14.72 2.9.6.47-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.15-1.18-.06-.1-.22-.16-.47-.28z"/></svg>';
+
+// "+91 98765 43210" → "919876543210" (WhatsApp) and "+919876543210" (call).
+function phoneDigits(phone) {
+    let d = String(phone || "").replace(/\D/g, "");
+    if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+    if (d.length === 10) d = `91${d}`;
+    return d.length >= 11 && d.length <= 15 ? d : "";
+}
+
+// Number with Call and WhatsApp buttons. `message` pre-fills the WhatsApp chat.
+function phoneLinks(phone, { message = "", showNumber = true } = {}) {
+    const wrap = el("span", "ad-phone");
+    const digits = phoneDigits(phone);
+    if (!digits) {
+        wrap.append(el("span", "ad-sub", phone || "—"));
+        return wrap;
+    }
+    const link = (href, cls, label, icon, text) => {
+        const a = el("a", cls);
+        a.href = href;
+        a.setAttribute("aria-label", label);
+        a.title = label;
+        a.innerHTML = icon;
+        if (text) a.append(el("span", "", text));
+        // Links inside a clickable table row must not also open the profile.
+        a.addEventListener("click", (e) => e.stopPropagation());
+        a.addEventListener("keydown", (e) => e.stopPropagation());
+        return a;
+    };
+    wrap.append(link(`tel:+${digits}`, "ad-phone-call", `Call ${phone}`, ICON_CALL, showNumber ? phone : ""));
+    const wa = link(`https://wa.me/${digits}${message ? `?text=${encodeURIComponent(message)}` : ""}`, "ad-phone-wa", `WhatsApp ${phone}`, ICON_WA, "");
+    wa.target = "_blank";
+    wa.rel = "noopener";
+    wrap.append(wa);
+    return wrap;
+}
+
 function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -150,6 +190,12 @@ const locationFilterEl = $("adStudentLocation");
 const statusFilterEl = $("adStudentStatus");
 fillSelect(locationFilterEl, LOCATIONS, { all: "All locations" });
 
+function phoneCell(s) {
+    const td = el("td");
+    td.append(s.phone ? phoneLinks(s.phone) : el("span", "ad-sub", "—"));
+    return td;
+}
+
 async function renderStudents() {
     const month = thisMonth();
     $("adFeeColHead").textContent = `${monthLabel(month, true)} fee`;
@@ -199,7 +245,7 @@ async function renderStudents() {
         const { present, total } = attendanceStats(s, records);
         const attTd = el("td", "", total ? `${present} / ${total} classes` : "—");
 
-        tr.append(el("td", "ad-cell-roll", s.rollNo || "—"), nameTd, el("td", "", s.location), el("td", "", s.phone || "—"),
+        tr.append(el("td", "ad-cell-roll", s.rollNo || "—"), nameTd, el("td", "", s.location), phoneCell(s),
             el("td", "", isFree(s) ? "Free" : rupees(s.monthlyFee)), feeTd, attTd);
         return tr;
     }));
@@ -289,6 +335,12 @@ async function openStudent(id) {
         el("span", "ad-badge ad-badge-muted", isFree(s) ? "Free" : `${rupees(s.monthlyFee)}/month`),
         el("span", "ad-sub", [age !== null && `${age} yrs`, s.joinDate && `Joined ${dateLabel(s.joinDate)} ${s.joinDate.slice(0, 4)}`].filter(Boolean).join(" · "))
     );
+    const numbers = [s.phone, s.phone2].filter(Boolean);
+    if (numbers.length) {
+        const contact = el("div", "ad-profile-phones");
+        numbers.forEach((p) => contact.append(phoneLinks(p)));
+        summary.append(contact);
+    }
     summary.hidden = false;
     renderStatusActions(s);
     $("adProfileHistory").hidden = false;
@@ -561,7 +613,14 @@ async function renderFees() {
 function feeRow(s, fee, month) {
     const row = el("div", `ad-fee-row ${fee ? "is-paid" : ""}`);
     const who = el("div", "ad-fee-who");
-    who.append(el("strong", "", s.name), el("small", "", `${s.location} · ${s.phone || "no phone"} · ${rupees(s.monthlyFee)}/month`));
+    const details = el("small", "", `${s.location} · ${rupees(s.monthlyFee)}/month`);
+    who.append(el("strong", "", s.name), details);
+    if (s.phone) {
+        const message = fee ? "" : `Hi, this is DMA Silambam. Gentle reminder: ${s.name}'s Silambam fee of ${rupees(s.monthlyFee)} for ${monthLabel(month)} is pending. Thank you!`;
+        who.append(phoneLinks(s.phone, { message }));
+    } else {
+        details.append(" · no phone");
+    }
     const action = el("div", "ad-fee-action");
 
     if (fee) {

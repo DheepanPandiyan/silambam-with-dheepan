@@ -142,6 +142,60 @@ code {
 .ad-btn-danger:hover {
     background: rgba(248, 81, 73, 0.22);
 }
+/* Tap to call / WhatsApp */
+.ad-phone {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+}
+.ad-phone a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0.2rem 0.5rem;
+    border: 1px solid rgba(230, 237, 243, 0.15);
+    border-radius: 999px;
+    color: var(--text);
+    font-size: 0.88rem;
+    text-decoration: none;
+}
+.ad-phone svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+.ad-phone-call:hover,
+.ad-phone-call:focus-visible {
+    border-color: var(--gold);
+    color: var(--gold);
+}
+.ad-phone-wa {
+    border-color: rgba(37, 211, 102, 0.4) !important;
+    color: #25d366 !important;
+}
+.ad-phone-wa:hover,
+.ad-phone-wa:focus-visible {
+    background: rgba(37, 211, 102, 0.12);
+}
+.ad-phone a:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+}
+.ad-fee-who .ad-phone {
+    margin-top: 0.35rem;
+}
+.ad-profile-phones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    width: 100%;
+    margin-top: 0.35rem;
+}
 .ad-status-actions {
     display: flex;
     flex-wrap: wrap;
