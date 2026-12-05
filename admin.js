@@ -10,7 +10,7 @@
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import {
-    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp
+    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
@@ -174,8 +174,8 @@ async function renderStudents() {
             || String(s.rollNo || "") === term
             || [s.phone, s.phone2].some((p) => p && String(p).replace(/\s/g, "").includes(term.replace(/\s/g, "")))));
 
-    const activeCount = students.filter((s) => s.active !== false).length;
-    $("adStudentCount").textContent = `${activeCount} active · ${students.length} total`;
+    const n = (st) => students.filter((s) => statusOf(s) === st).length;
+    $("adStudentCount").textContent = `${n("regular")} regular · ${n("irregular")} irregular · ${n("discontinued")} discontinued`;
 
     $("adStudentRows").replaceChildren(...shown.map((s) => {
         const tr = el("tr");
@@ -258,6 +258,7 @@ $("adAddStudent").addEventListener("click", () => {
     $("adDrawerTitle").textContent = "Add student";
     $("adFormSave").textContent = "Add student";
     $("adProfileSummary").hidden = true;
+    $("adStatusActions").hidden = true;
     $("adProfileHistory").hidden = true;
     openDrawer();
     form.elements.name.focus();
@@ -289,6 +290,7 @@ async function openStudent(id) {
         el("span", "ad-sub", [age !== null && `${age} yrs`, s.joinDate && `Joined ${dateLabel(s.joinDate)} ${s.joinDate.slice(0, 4)}`].filter(Boolean).join(" · "))
     );
     summary.hidden = false;
+    renderStatusActions(s);
     $("adProfileHistory").hidden = false;
     $("adProfileFees").replaceChildren(el("p", "ad-sub", "Loading…"));
     $("adProfileAttendance").textContent = "Loading…";
@@ -316,6 +318,63 @@ async function openStudent(id) {
     } catch (error) {
         $("adProfileFees").replaceChildren(el("p", "ad-sub", friendlyError(error)));
         $("adProfileAttendance").textContent = "";
+    }
+}
+
+// One-tap status changes, and permanent delete for discontinued students.
+function renderStatusActions(s) {
+    const box = $("adStatusActions");
+    const st = statusOf(s);
+    const button = (label, cls, onClick) => {
+        const b = el("button", `ad-btn ad-btn-small ${cls}`, label);
+        b.type = "button";
+        b.addEventListener("click", onClick);
+        return b;
+    };
+    const actions = [];
+    if (st !== "regular") actions.push(button(st === "irregular" ? "Back to regular" : "Mark regular", "ad-btn-primary", () => changeStatus(s.id, "regular")));
+    if (st !== "irregular") actions.push(button("Mark irregular", "ad-btn-ghost", () => changeStatus(s.id, "irregular")));
+    if (st !== "discontinued") actions.push(button("Mark discontinued", "ad-btn-ghost", () => changeStatus(s.id, "discontinued")));
+    if (st === "discontinued") actions.push(button("Delete student", "ad-btn-danger", () => deleteStudent(s.id)));
+    box.replaceChildren(...actions);
+    box.hidden = false;
+}
+
+async function changeStatus(id, status) {
+    const s = studentById(id);
+    if (!s) return;
+    const { id: _id, ...record } = s;
+    try {
+        await setDoc(doc(db, "students", id), { ...record, status, active: status !== "discontinued", updatedAt: serverTimestamp() });
+        await loadStudents();
+        const note = status === "regular" ? "is back in attendance and fees"
+            : status === "irregular" ? "is hidden from attendance and fees until marked regular"
+            : "is discontinued";
+        setStatus(appStatus, `${s.name} ${note}.`, "ok");
+        renderStudents();
+        openStudent(id);
+    } catch (error) {
+        setStatus(formError, friendlyError(error), "error");
+    }
+}
+
+async function deleteStudent(id) {
+    const s = studentById(id);
+    if (!s || statusOf(s) !== "discontinued") return;
+    if (!confirm(`Permanently delete ${s.name} and their fee records? This cannot be undone.`)) return;
+    try {
+        const fees = await getDocs(query(collection(db, "fees"), where("studentId", "==", id)));
+        const batch = writeBatch(db);
+        fees.docs.forEach((d) => batch.delete(d.ref));
+        batch.delete(doc(db, "students", id));
+        await batch.commit();
+        feeCache.clear();
+        await loadStudents();
+        closeDrawer();
+        setStatus(appStatus, `${s.name} was deleted.`, "ok");
+        renderStudents();
+    } catch (error) {
+        setStatus(formError, friendlyError(error), "error");
     }
 }
 
@@ -380,8 +439,10 @@ let attPresent = new Set();
 let attDirty = false;
 let attLoadToken = 0;
 
+// Only regular students are listed. Irregular and discontinued students stay in
+// the database and come back here when they are marked regular again.
 function attStudents() {
-    return students.filter((s) => s.location === attLocationEl.value && s.active !== false);
+    return students.filter((s) => s.location === attLocationEl.value && statusOf(s) === "regular");
 }
 
 function renderAttendance() {
@@ -428,7 +489,7 @@ async function loadAttendanceSheet() {
 attDateEl.addEventListener("change", loadAttendanceSheet);
 attLocationEl.addEventListener("change", loadAttendanceSheet);
 $("adAttAll").addEventListener("click", () => { attStudents().forEach((s) => attPresent.add(s.id)); attDirty = true; renderAttendance(); });
-$("adAttNone").addEventListener("click", () => { attPresent.clear(); attDirty = true; renderAttendance(); });
+$("adAttNone").addEventListener("click", () => { attStudents().forEach((s) => attPresent.delete(s.id)); attDirty = true; renderAttendance(); });
 
 $("adAttSave").addEventListener("click", async () => {
     const date = attDateEl.value;
@@ -437,12 +498,13 @@ $("adAttSave").addEventListener("click", async () => {
         return;
     }
     const location = attLocationEl.value;
-    const ids = new Set(attStudents().map((s) => s.id));
+    // Keep earlier marks for students who are not listed now (e.g. marked irregular since).
+    const known = new Set(students.map((s) => s.id));
     const btn = $("adAttSave");
     btn.disabled = true;
     try {
         await setDoc(doc(db, "attendance", `${date}_${location}`), {
-            date, location, present: [...attPresent].filter((id) => ids.has(id)), updatedAt: serverTimestamp()
+            date, location, present: [...attPresent].filter((id) => known.has(id)), updatedAt: serverTimestamp()
         });
         attendanceCache.delete(date.slice(0, 7));
         attDirty = false;
@@ -473,8 +535,8 @@ async function renderFees() {
     }
     const place = feeLocationEl.value;
     // Active students, plus anyone who already paid for this month.
-    // Free students are left out unless a payment was recorded anyway.
-    const inMonth = students.filter((s) => ((s.active !== false && !isFree(s)) || fees.has(s.id)) && (!place || s.location === place));
+    // Regular paid students only; anyone who already paid this month is shown too.
+    const inMonth = students.filter((s) => ((statusOf(s) === "regular" && !isFree(s)) || fees.has(s.id)) && (!place || s.location === place));
     const paidList = inMonth.filter((s) => fees.has(s.id));
     const collected = paidList.reduce((sum, s) => sum + Number(fees.get(s.id).amount || 0), 0);
     const pending = inMonth.filter((s) => !fees.has(s.id)).reduce((sum, s) => sum + Number(s.monthlyFee || 0), 0);

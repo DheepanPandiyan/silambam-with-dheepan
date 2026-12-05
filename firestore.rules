@@ -156,11 +156,12 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
-    // Student records (admin only). Students are never deleted, only marked inactive.
+    // Student records (admin only). Only discontinued students can be deleted.
     match /students/{studentId} {
       allow get, list: if isAdmin();
       allow create, update: if isAdmin() && validStudent(request.resource.data);
-      allow delete: if false;
+      allow delete: if isAdmin()
+        && (resource.data.get('status', '') == 'discontinued' || resource.data.active == false);
     }
 
     // A paid monthly fee: fees/{studentId}_{YYYY-MM}. No document means not paid.

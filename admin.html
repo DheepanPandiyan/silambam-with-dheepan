@@ -108,7 +108,7 @@
             <div class="ad-panel-head">
                 <div>
                     <h2>Take attendance</h2>
-                    <p class="ad-sub">Pick the class date and location, tap the students who came, then save.</p>
+                    <p class="ad-sub">Pick the class date and location, tap the students who came, then save. Only regular students are listed.</p>
                 </div>
             </div>
             <div class="ad-filters">
@@ -123,7 +123,7 @@
                 </span>
             </div>
             <div id="adAttList" class="ad-att-list"></div>
-            <p class="ad-empty" id="adAttEmpty" hidden>No active students at this location.</p>
+            <p class="ad-empty" id="adAttEmpty" hidden>No regular students at this location.</p>
             <div class="ad-save-row">
                 <span id="adAttSaved" class="ad-sub"></span>
                 <button type="button" class="ad-btn ad-btn-primary" id="adAttSave">Save attendance</button>
@@ -135,7 +135,7 @@
             <div class="ad-panel-head">
                 <div>
                     <h2>Monthly fees</h2>
-                    <p class="ad-sub">Mark who has paid for the month.</p>
+                    <p class="ad-sub">Mark who has paid for the month. Regular paid students are listed; irregular and free students are not.</p>
                 </div>
             </div>
             <div class="ad-filters">
@@ -162,6 +162,7 @@
         </div>
         <div class="ad-drawer-body">
             <div id="adProfileSummary" class="ad-profile-summary" hidden></div>
+            <div id="adStatusActions" class="ad-status-actions" hidden></div>
             <div id="adProfileHistory" hidden>
                 <h3>Fees – last 6 months</h3>
                 <div id="adProfileFees" class="ad-month-grid"></div>

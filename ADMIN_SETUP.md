@@ -10,7 +10,17 @@ It has three tabs:
 | **Attendance** | Pick a date and location, tap the students who came (or **All present**), then **Save attendance**. Opening the same date and location again shows what was saved, so it can be corrected. |
 | **Monthly Fees** | Pick a month: shows paid / total, amount collected and pending. **Mark paid** records the amount, method (Cash / UPI / Bank) and today's date. **Undo** marks it not paid again. |
 
-Students are never deleted from the panel. When someone stops coming, untick **Active student**: they leave the attendance and fee lists but keep their history.
+### Student status
+
+Each student is **Regular**, **Irregular** or **Discontinued**. Change it with the buttons at the top of the student's profile.
+
+| Status | Attendance & Monthly Fees lists | In the database |
+|---|---|---|
+| Regular | Listed | Yes |
+| Irregular | Not listed (tap **Back to regular** when they return, then take attendance and collect fees as usual) | Yes, with all history |
+| Discontinued | Not listed | Yes, until you press **Delete student**, which removes the student and their fee records permanently |
+
+Free students are never in the Monthly Fees list. A student who already paid for a month still shows in that month's fee list even if their status changes.
 
 ## One-time setup
 

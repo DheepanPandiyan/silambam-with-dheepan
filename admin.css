@@ -134,6 +134,20 @@ code {
     border-color: var(--gold);
     color: var(--gold);
 }
+.ad-btn-danger {
+    border-color: rgba(248, 81, 73, 0.5);
+    background: rgba(248, 81, 73, 0.12);
+    color: #ff7b72;
+}
+.ad-btn-danger:hover {
+    background: rgba(248, 81, 73, 0.22);
+}
+.ad-status-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.25rem;
+}
 .ad-btn-small {
     padding: 0.35rem 0.75rem;
     font-size: 0.85rem;
