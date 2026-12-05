@@ -611,14 +611,29 @@ async function renderFees() {
 }
 
 // WhatsApp messages on the Monthly Fees page.
+// Each message is in English, then Tamil below it.
 const GPAY_NUMBER = "9994008694";
+const TAMIL_MONTHS = ["ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்",
+    "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்", "நவம்பர்", "டிசம்பர்"];
 function feeMessage(s, fee, month) {
     const monthName = monthLabel(month).split(" ")[0]; // "December"
+    const tamilMonth = TAMIL_MONTHS[Number(month.slice(5, 7)) - 1];
     if (fee) {
-        return `Fees received for ${s.name} for ${monthName} month, amount ${rupees(fee.amount)}, and bill given to your child. Thank you! – DMA Silambam`;
+        const amount = rupees(fee.amount);
+        return [
+            `Fees received for ${s.name} for ${monthName} month, amount ${amount}, and bill given to your child. Thank you!`,
+            `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} பெற்றுக்கொண்டோம். அதற்கான ரசீது உங்கள் குழந்தையிடம் கொடுக்கப்பட்டுள்ளது. நன்றி!`,
+            "– DMA Silambam"
+        ].join("\n\n");
     }
-    return `Your ${monthName} month fees of ${rupees(s.monthlyFee)} for ${s.name} is pending to pay. `
-        + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot. – DMA Silambam`;
+    const amount = rupees(s.monthlyFee);
+    return [
+        `Your ${monthName} month fees of ${amount} for ${s.name} is pending to pay. `
+            + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
+        `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} இன்னும் செலுத்தப்படவில்லை. `
+            + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
+        "– DMA Silambam"
+    ].join("\n\n");
 }
 
 function feeRow(s, fee, month) {
