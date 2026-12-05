@@ -610,14 +610,24 @@ async function renderFees() {
     $("adFeeEmpty").hidden = rows.length > 0;
 }
 
+// WhatsApp messages on the Monthly Fees page.
+const GPAY_NUMBER = "9994008694";
+function feeMessage(s, fee, month) {
+    const monthName = monthLabel(month).split(" ")[0]; // "December"
+    if (fee) {
+        return `Fees received for ${s.name} for ${monthName} month, amount ${rupees(fee.amount)}, and bill given to your child. Thank you! – DMA Silambam`;
+    }
+    return `Your ${monthName} month fees of ${rupees(s.monthlyFee)} for ${s.name} is pending to pay. `
+        + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot. – DMA Silambam`;
+}
+
 function feeRow(s, fee, month) {
     const row = el("div", `ad-fee-row ${fee ? "is-paid" : ""}`);
     const who = el("div", "ad-fee-who");
     const details = el("small", "", `${s.location} · ${rupees(s.monthlyFee)}/month`);
     who.append(el("strong", "", s.name), details);
     if (s.phone) {
-        const message = fee ? "" : `Hi, this is DMA Silambam. Gentle reminder: ${s.name}'s Silambam fee of ${rupees(s.monthlyFee)} for ${monthLabel(month)} is pending. Thank you!`;
-        who.append(phoneLinks(s.phone, { message }));
+        who.append(phoneLinks(s.phone, { message: feeMessage(s, fee, month) }));
     } else {
         details.append(" · no phone");
     }
