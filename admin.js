@@ -85,7 +85,7 @@ function waHref(digits, message) {
 }
 
 // Number with Call and WhatsApp buttons. `message` pre-fills the WhatsApp chat.
-function phoneLinks(phone, { message = "", showNumber = true } = {}) {
+function phoneLinks(phone, { message = "", showNumber = true, waText = "" } = {}) {
     const wrap = el("span", "ad-phone");
     const digits = phoneDigits(phone);
     if (!digits) {
@@ -105,7 +105,7 @@ function phoneLinks(phone, { message = "", showNumber = true } = {}) {
         return a;
     };
     wrap.append(link(`tel:+${digits}`, "ad-phone-call", `Call ${phone}`, ICON_CALL, showNumber ? phone : ""));
-    const wa = link(waHref(digits, message), "ad-phone-wa", `WhatsApp ${phone}`, ICON_WA, "");
+    const wa = link(waHref(digits, message), "ad-phone-wa", `WhatsApp ${phone}`, ICON_WA, waText);
     // Pick up a change of WhatsApp app without redrawing the list.
     wa.addEventListener("click", () => { wa.href = waHref(digits, message); });
     if (!IS_ANDROID) {
@@ -807,23 +807,37 @@ async function renderBeltFees() {
 
 // WhatsApp messages on the Belt Fees page: English, then Tamil.
 function beltMessage(s, record, due, event) {
-    const [, m, d] = event.split("-").map(Number);
-    const day = `${d} ${monthLabel(event.slice(0, 7)).split(" ")[0]}`;
-    const tamilDay = `${d} ${TAMIL_MONTHS[m - 1]}`;
+    const m = Number(event.slice(5, 7));
+    const monthName = monthLabel(event.slice(0, 7)).split(" ")[0]; // "December"
+    const tamilMonth = TAMIL_MONTHS[m - 1];
+    const info = record
+        ? { to: record.toBelt, dress: record.dress, total: record.amount }
+        : { to: due.to, dress: due.dress, total: due.total };
+    // Split the total into belt fee and dress fee for the message.
+    const beltPart = info.dress ? Math.max(info.total - DRESS_FEE, 0) : info.total;
+    const tamilBelt = TAMIL_BELTS[info.to] || info.to;
+    const total = rupees(info.total);
     if (record) {
-        const amount = rupees(record.amount);
         return [
-            `Belt function fees received for ${s.name} (${record.fromBelt} to ${record.toBelt} belt), amount ${amount}. Thank you!`,
-            `${s.name} – ${TAMIL_BELTS[record.toBelt] || record.toBelt} பெல்ட் கட்டணம் ${amount} பெற்றுக்கொண்டோம். நன்றி!`,
+            info.dress
+                ? `${s.name}'s ${info.to} belt fees ${rupees(beltPart)} and karate dress fees ${rupees(DRESS_FEE)} received, total ${total}. Thank you!`
+                : `${s.name}'s ${info.to} belt fees ${total} received. Thank you!`,
+            info.dress
+                ? `${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${rupees(beltPart)} மற்றும் கராத்தே உடை கட்டணம் ${rupees(DRESS_FEE)}, மொத்தம் ${total} பெற்றுக்கொண்டோம். நன்றி!`
+                : `${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${total} பெற்றுக்கொண்டோம். நன்றி!`,
             "– DMA Silambam"
         ].join("\n\n");
     }
-    const amount = rupees(due.total);
-    const tamilBelt = TAMIL_BELTS[due.to];
+    const bill = info.dress
+        ? ` (${info.to} belt fees ${rupees(beltPart)} + karate dress fees ${rupees(DRESS_FEE)})`
+        : ` (${info.to} belt fees)`;
+    const tamilBill = info.dress
+        ? ` (${tamilBelt} பெல்ட் கட்டணம் ${rupees(beltPart)} + கராத்தே உடை கட்டணம் ${rupees(DRESS_FEE)})`
+        : ` (${tamilBelt} பெல்ட் கட்டணம்)`;
     return [
-        `Belt function on ${day}: ${s.name}'s ${due.to} belt fee of ${amount}${due.dress ? ` (including karate dress ${rupees(DRESS_FEE)})` : ""} is pending to pay. `
+        `Your ${monthName} month belt fees for ${s.name} is still pending. You need to pay ${total}${bill}. `
             + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
-        `${tamilDay} பெல்ட் விழா: ${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${amount}${due.dress ? ` (கராத்தே உடை ${rupees(DRESS_FEE)} உட்பட)` : ""} இன்னும் செலுத்தப்படவில்லை. `
+        `${s.name} – ${tamilMonth} மாத பெல்ட் கட்டணம் இன்னும் செலுத்தப்படவில்லை. நீங்கள் செலுத்த வேண்டிய தொகை ${total}${tamilBill}. `
             + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
         "– DMA Silambam"
     ].join("\n\n");
@@ -839,7 +853,7 @@ function beltRow(s, record, event) {
     const showDetails = (d) => {
         const step = record ? `${record.fromBelt} → ${record.toBelt}` : `${d.from} → ${d.to}${s.belt ? "" : " (no belt set)"}`;
         details.textContent = `${s.location} · ${step}${record ? "" : ` · ${beltDueText(d)}`}`;
-        if (s.phone) phoneSlot.replaceChildren(phoneLinks(s.phone, { message: beltMessage(s, record, d, event) }));
+        if (s.phone) phoneSlot.replaceChildren(phoneLinks(s.phone, { message: beltMessage(s, record, d, event), waText: "WhatsApp" }));
         else details.append(" · no phone");
     };
     showDetails(due);
