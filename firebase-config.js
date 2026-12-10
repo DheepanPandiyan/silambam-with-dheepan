@@ -28,7 +28,7 @@ const SITES = {
         signature: "Renga Master",
         gpayNumber: "8940235872",
         locations: ["Pudukkottai"],   // more can be added from the admin page
-        defaultFee: 400,               // pre-filled for new students
+        defaultFee: 300,               // pre-filled for new students
         beltFees: false
     }
 };
