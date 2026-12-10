@@ -124,6 +124,11 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    // Class location name. Admins can add new locations from the admin page.
+    function isLocation(value) {
+      return value is string && value.size() > 0 && value.size() <= 40;
+    }
+
     function optionalString(d, key, max) {
       return !(key in d) || (d[key] is string && d[key].size() <= max);
     }
@@ -134,7 +139,7 @@ service cloud.firestore {
                                'school', 'tshirtSize', 'monthlyFee', 'joinDate', 'address', 'notes',
                                'active', 'createdAt', 'updatedAt'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 100
-        && d.location in ['Arimalam', 'Keelapaniyour', 'Onangudi', 'Online', 'Other']
+        && isLocation(d.location)
         && (!('phone' in d) || isPhone(d.phone))
         && (!('phone2' in d) || isPhone(d.phone2))
         && (!('rollNo' in d) || (d.rollNo is string && d.rollNo.matches('^[0-9A-Za-z-]{1,10}$')))
@@ -202,7 +207,7 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly(['date', 'location', 'present', 'updatedAt'])
         && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && request.resource.data.location in ['Arimalam', 'Keelapaniyour', 'Onangudi', 'Online', 'Other']
+        && isLocation(request.resource.data.location)
         && classId == request.resource.data.date + '_' + request.resource.data.location
         && request.resource.data.present is list && request.resource.data.present.size() <= 500
         && request.resource.data.updatedAt == request.time;

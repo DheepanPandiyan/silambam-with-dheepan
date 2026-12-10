@@ -25,9 +25,10 @@ const SITES = {
             projectId: "silambam-renga",
             appId: "1:1092063191709:web:35dabdf85e0e75eaeeaa74"
         },
-        signature: "RENGA_SIGNATURE",
-        gpayNumber: "RENGA_GPAY",
-        locations: ["Other"],
+        signature: "Renga Master",
+        gpayNumber: "8940235872",
+        locations: ["Pudukkottai"],   // more can be added from the admin page
+        defaultFee: 400,               // pre-filled for new students
         beltFees: false
     }
 };

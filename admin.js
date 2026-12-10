@@ -14,7 +14,9 @@ import {
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { firebaseConfig, SITE } from "./firebase-config.js";
 
-const LOCATIONS = SITE.locations;
+// Class locations: the site's own list, plus any added by an admin (saved on students).
+const LOCATIONS = [...SITE.locations];
+const NEW_LOCATION = "__new__";
 const BELTS = ["White", "Yellow", "Orange", "Green", "Blue", "Purple", "Brown", "Black", "Other"];
 const PAY_METHODS = ["Cash", "UPI", "Bank"];
 const PHONE_PATTERN = /^[+0-9 ()-]{7,20}$/;
@@ -167,6 +169,22 @@ async function loadStudents() {
     const roll = (s) => (/^\d+$/.test(s.rollNo || "") ? Number(s.rollNo) : Infinity);
     students = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
         .sort((a, b) => roll(a) - roll(b) || String(a.name).localeCompare(String(b.name)));
+    refillLocations();
+}
+
+// Add locations used by students to every location list, keeping what is selected.
+function refillLocations() {
+    for (const s of students) {
+        if (s.location && !LOCATIONS.includes(s.location)) LOCATIONS.push(s.location);
+    }
+    const lists = [[locationFilterEl, { all: "All locations" }], [attLocationEl, {}], [feeLocationEl, { all: "All locations" }],
+        [beltLocationEl, { all: "All locations" }], [form.elements.location, { blank: "Choose…" }]];
+    for (const [select, options] of lists) {
+        const value = select.value;
+        fillSelect(select, LOCATIONS, options);
+        if (LOCATIONS.includes(value)) select.value = value;
+    }
+    form.elements.location.append(new Option("+ Add new location…", NEW_LOCATION));
 }
 
 async function feesFor(month, { refresh = false } = {}) {
@@ -285,6 +303,27 @@ const backdrop = $("adDrawerBackdrop");
 const form = $("adStudentForm");
 const formError = $("adFormError");
 fillSelect(form.elements.location, LOCATIONS, { blank: "Choose…" });
+form.elements.location.append(new Option("+ Add new location…", NEW_LOCATION));
+form.elements.location.addEventListener("change", () => {
+    const select = form.elements.location;
+    if (select.value !== NEW_LOCATION) return;
+    const name = (prompt("New location name:") || "").trim().replace(/\s+/g, " ");
+    if (!name) {
+        select.value = "";
+        return;
+    }
+    if (name.length > 40) {
+        alert("Location name must be 40 letters or fewer.");
+        select.value = "";
+        return;
+    }
+    const existing = LOCATIONS.find((l) => l.toLowerCase() === name.toLowerCase());
+    if (!existing) {
+        LOCATIONS.push(name);
+        refillLocations();
+    }
+    select.value = existing || name;
+});
 fillSelect(form.elements.belt, BELTS, { blank: "—" });
 let editingId = null;
 let lastFocus = null;
@@ -322,6 +361,7 @@ $("adAddStudent").addEventListener("click", () => {
     form.elements.feeType.value = "paid";
     syncFeeType();
     form.elements.joinDate.value = todayStr();
+    if (SITE.defaultFee) form.elements.monthlyFee.value = SITE.defaultFee;
     const rolls = students.map((x) => Number(x.rollNo)).filter(Number.isInteger);
     form.elements.rollNo.value = rolls.length ? String(Math.max(...rolls) + 1) : "";
     if (locationFilterEl.value) form.elements.location.value = locationFilterEl.value;
