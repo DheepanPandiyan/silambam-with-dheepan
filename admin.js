@@ -12,9 +12,9 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import {
     getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js";
+import { firebaseConfig, SITE } from "./firebase-config.js";
 
-const LOCATIONS = ["Arimalam", "Keelapaniyour", "Onangudi", "Online", "Other"];
+const LOCATIONS = SITE.locations;
 const BELTS = ["White", "Yellow", "Orange", "Green", "Blue", "Purple", "Brown", "Black", "Other"];
 const PAY_METHODS = ["Cash", "UPI", "Bank"];
 const PHONE_PATTERN = /^[+0-9 ()-]{7,20}$/;
@@ -203,9 +203,11 @@ function showTab(name) {
     if (name === "students") renderStudents();
     if (name === "attendance") loadAttendanceSheet();
     if (name === "fees") renderFees();
-    if (name === "belt") renderBeltFees();
+    if (name === "belt" && SITE.beltFees) renderBeltFees();
 }
 tabs.forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
+// Instructors without belt fee collection do not see the Belt Fees tab.
+if (!SITE.beltFees) document.querySelector('.ad-tab[data-tab="belt"]').hidden = true;
 
 // ---------- Students tab ----------
 const searchEl = $("adStudentSearch");
@@ -640,7 +642,7 @@ async function renderFees() {
 
 // WhatsApp messages on the Monthly Fees page.
 // Each message is in English, then Tamil below it.
-const GPAY_NUMBER = "9994008694";
+const GPAY_NUMBER = SITE.gpayNumber;
 const TAMIL_MONTHS = ["ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்",
     "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்", "நவம்பர்", "டிசம்பர்"];
 function feeMessage(s, fee, month) {
@@ -651,7 +653,7 @@ function feeMessage(s, fee, month) {
         return [
             `Fees received for ${s.name} for ${monthName} month, amount ${amount}, and bill given to your child. Thank you!`,
             `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} பெற்றுக்கொண்டோம். அதற்கான ரசீது உங்கள் குழந்தையிடம் கொடுக்கப்பட்டுள்ளது. நன்றி!`,
-            "– Dheepan Master"
+            `– ${SITE.signature}`
         ].join("\n\n");
     }
     const amount = rupees(s.monthlyFee);
@@ -660,7 +662,7 @@ function feeMessage(s, fee, month) {
             + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
         `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} இன்னும் செலுத்தப்படவில்லை. `
             + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
-        "– Dheepan Master"
+        `– ${SITE.signature}`
     ].join("\n\n");
 }
 
@@ -825,7 +827,7 @@ function beltMessage(s, record, due, event) {
             info.dress
                 ? `${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${rupees(beltPart)} மற்றும் கராத்தே உடை கட்டணம் ${rupees(DRESS_FEE)}, மொத்தம் ${total} பெற்றுக்கொண்டோம். நன்றி!`
                 : `${s.name} – ${tamilBelt} பெல்ட் கட்டணம் ${total} பெற்றுக்கொண்டோம். நன்றி!`,
-            "– Dheepan Master"
+            `– ${SITE.signature}`
         ].join("\n\n");
     }
     const bill = info.dress
@@ -839,7 +841,7 @@ function beltMessage(s, record, due, event) {
             + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
         `${s.name} – ${tamilMonth} மாத பெல்ட் கட்டணம் இன்னும் செலுத்தப்படவில்லை. நீங்கள் செலுத்த வேண்டிய தொகை ${total}${tamilBill}. `
             + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
-        "– Dheepan Master"
+        `– ${SITE.signature}`
     ].join("\n\n");
 }
 
