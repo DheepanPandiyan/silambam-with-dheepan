@@ -10,7 +10,7 @@
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import {
-    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp, writeBatch
+    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp, writeBatch, orderBy, limit
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { firebaseConfig, SITE } from "./firebase-config.js";
 
@@ -232,8 +232,8 @@ async function attendanceAt(location) {
 
 // Classes missed in a row, counting back from the latest class at the student's location.
 // neverCame: not marked present at any class since joining.
-function missedInARow(s, records) {
-    const joined = s.joinDate ? String(s.joinDate) : "";
+function missedInARow(s, records, since = "") {
+    const joined = [s.joinDate ? String(s.joinDate) : "", since].sort().pop();
     const classes = records.filter((r) => r.location === s.location && r.date >= joined)
         .sort((a, b) => b.date.localeCompare(a.date));
     let missed = 0;
@@ -242,6 +242,42 @@ function missedInARow(s, records) {
         missed++;
     }
     return { missed, neverCame: classes.length > 0 };
+}
+
+// Regular students who miss this many classes in a row are marked irregular automatically.
+const AUTO_IRREGULAR_AFTER = 8;
+async function autoMarkIrregular() {
+    const regular = students.filter((s) => statusOf(s) === "regular");
+    const places = [...new Set(regular.map((s) => s.location))];
+    const byPlace = new Map();
+    await Promise.all(places.map(async (p) => byPlace.set(p, await attendanceAt(p))));
+    // Only classes after the student was last edited count, so someone just marked
+    // regular again is not switched straight back to irregular.
+    const editedOn = (s) => {
+        const t = s.updatedAt?.toDate ? s.updatedAt.toDate() : s.updatedAt instanceof Date ? s.updatedAt : null;
+        return t ? `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}` : "";
+    };
+    const absent = regular.filter((s) => missedInARow(s, byPlace.get(s.location) || [], editedOn(s)).missed >= AUTO_IRREGULAR_AFTER);
+    if (!absent.length) return false;
+    for (let i = 0; i < absent.length; i += 400) {
+        const batch = writeBatch(db);
+        absent.slice(i, i + 400).forEach((s) => batch.update(doc(db, "students", s.id), { status: "irregular", updatedAt: serverTimestamp() }));
+        await batch.commit();
+    }
+    await loadStudents();
+    const names = absent.map((s) => s.name);
+    setStatus(appStatus, `Marked irregular after missing ${AUTO_IRREGULAR_AFTER} classes in a row: `
+        + `${names.slice(0, 10).join(", ")}${names.length > 10 ? ` and ${names.length - 10} more` : ""}.`, "info");
+    return true;
+}
+// Returns true when any student was changed.
+async function runAutoIrregular() {
+    try {
+        return await autoMarkIrregular();
+    } catch (error) {
+        setStatus(appStatus, friendlyError(error), "error");
+        return false;
+    }
 }
 
 // WhatsApp message for an irregular student's parent, English then Tamil.
@@ -282,10 +318,24 @@ const DUE_WINDOW = 6;
 // Fees are only expected from the month a student joined.
 const joinedBy = (s, month) => !s.joinDate || String(s.joinDate).slice(0, 7) <= month;
 
+// The first month any fee was recorded in this app. Months before it have no records
+// at all (fees were collected on paper), so they are never counted as pending.
+let feeStartMonth = null;
+async function loadFeeStart() {
+    if (feeStartMonth) return feeStartMonth;
+    const snap = await getDocs(query(collection(db, "fees"), orderBy("month"), limit(1)));
+    feeStartMonth = snap.empty ? thisMonth() : snap.docs[0].data().month;
+    return feeStartMonth;
+}
+const tracked = (month) => !feeStartMonth || month >= feeStartMonth;
+
+// Fees are owed from the later of the joining month and the first month fees were recorded.
+const owes = (s, month) => joinedBy(s, month) && tracked(month);
+
 // How many of these months the student has not paid for (free and discontinued students owe nothing).
 function unpaidCount(s, months, feeMaps) {
     if (isFree(s) || statusOf(s) === "discontinued") return 0;
-    return months.filter((m, i) => joinedBy(s, m) && !feeMaps[i].has(s.id)).length;
+    return months.filter((m, i) => owes(s, m) && !feeMaps[i].has(s.id)).length;
 }
 
 // ---------- tabs ----------
@@ -523,9 +573,10 @@ async function openStudent(id) {
         $("adProfileFees").replaceChildren(...lastMonths(6).map((m) => {
             const fee = byMonth.get(m);
             const beforeJoining = !fee && s.joinDate && m < s.joinDate.slice(0, 7);
-            const box = el("div", `ad-month ${fee ? "is-paid" : beforeJoining ? "is-none" : ""}`);
+            const noRecord = !fee && !beforeJoining && !tracked(m);
+            const box = el("div", `ad-month ${fee ? "is-paid" : beforeJoining || noRecord ? "is-none" : ""}`);
             box.append(el("strong", "", monthLabel(m, true)),
-                el("span", "", fee ? `${rupees(fee.amount)} · ${fee.method}` : beforeJoining ? "Not joined" : "Not paid"));
+                el("span", "", fee ? `${rupees(fee.amount)} · ${fee.method}` : beforeJoining ? "Not joined" : noRecord ? "No record" : "Not paid"));
             return box;
         }));
         const records = await attendanceFor(thisMonth());
@@ -737,6 +788,7 @@ $("adAttSave").addEventListener("click", async () => {
         attDirty = false;
         $("adAttSaved").textContent = `Saved ✓ ${dateLabel(date)} · ${location}`;
         setStatus(appStatus, "Attendance saved.", "ok");
+        if (await runAutoIrregular()) renderAttendance();
     } catch (error) {
         setStatus(appStatus, friendlyError(error), "error");
     } finally {
@@ -762,7 +814,7 @@ async function renderFees() {
         return;
     }
     const fees = feeMaps[feeMaps.length - 1];
-    const dueOf = (s) => (isFree(s) ? [] : window6.filter((m, i) => joinedBy(s, m) && !feeMaps[i].has(s.id)));
+    const dueOf = (s) => (isFree(s) ? [] : window6.filter((m, i) => owes(s, m) && !feeMaps[i].has(s.id)));
     const place = feeLocationEl.value;
     // Regular paid students only; anyone who already paid this month is shown too.
     const inMonth = students.filter((s) => ((statusOf(s) === "regular" && !isFree(s)) || fees.has(s.id)) && (!place || s.location === place));
@@ -974,6 +1026,7 @@ function historyLine(s, m, fee, records) {
         el("span", "ad-history-att", total ? `${present}/${total} present` : "No classes"));
     if (fee) line.append(el("span", "ad-badge ad-badge-ok", `Fees paid ${rupees(fee.amount)}`));
     else if (!joinedBy(s, m)) line.append(el("span", "ad-badge ad-badge-muted", "Not joined"));
+    else if (!tracked(m)) line.append(el("span", "ad-badge ad-badge-muted", "No record"));
     else if (isFree(s)) line.append(el("span", "ad-badge ad-badge-muted", "Free"));
     else line.append(el("span", "ad-badge ad-badge-warn", "Fees not paid"));
     return line;
@@ -1366,6 +1419,7 @@ onAuthStateChanged(auth, async (user) => {
 
     try {
         await loadStudents();
+        await loadFeeStart();
     } catch (error) {
         showGate({ signedIn: true, message: friendlyError(error) });
         return;
@@ -1373,6 +1427,8 @@ onAuthStateChanged(auth, async (user) => {
     gateEl.hidden = true;
     appEl.hidden = false;
     showTab("students");
+    // Runs after the page shows, so its notice is not cleared by opening the tab.
+    if (await runAutoIrregular()) renderStudents();
 });
 
 window.addEventListener("beforeunload", (e) => {
