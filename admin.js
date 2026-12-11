@@ -220,6 +220,55 @@ async function attendanceFor(month, { refresh = false } = {}) {
     return list;
 }
 
+// Every class ever held at a location (for full histories and missed-class counts).
+const locationAttendanceCache = new Map(); // location -> [attendance docs]
+async function attendanceAt(location) {
+    if (locationAttendanceCache.has(location)) return locationAttendanceCache.get(location);
+    const snap = await getDocs(query(collection(db, "attendance"), where("location", "==", location)));
+    const list = snap.docs.map((d) => d.data());
+    locationAttendanceCache.set(location, list);
+    return list;
+}
+
+// Classes missed in a row, counting back from the latest class at the student's location.
+// neverCame: not marked present at any class since joining.
+function missedInARow(s, records) {
+    const joined = s.joinDate ? String(s.joinDate) : "";
+    const classes = records.filter((r) => r.location === s.location && r.date >= joined)
+        .sort((a, b) => b.date.localeCompare(a.date));
+    let missed = 0;
+    for (const r of classes) {
+        if (Array.isArray(r.present) && r.present.includes(s.id)) return { missed, neverCame: false };
+        missed++;
+    }
+    return { missed, neverCame: classes.length > 0 };
+}
+
+// WhatsApp message for an irregular student's parent, English then Tamil.
+function irregularMessage(s, records) {
+    const { missed, neverCame } = missedInARow(s, records);
+    const en = [`Hi, this is about ${s.name}.`];
+    const ta = [`வணக்கம், ${s.name} பற்றி ஒரு தகவல்.`];
+    let enLine = `${s.name} has not been coming to class regularly.`;
+    let taLine = `${s.name} வகுப்பிற்கு தொடர்ந்து வருவதில்லை.`;
+    if (neverCame) {
+        enLine += " They have not attended any class since joining.";
+        taLine += " சேர்ந்ததிலிருந்து எந்த வகுப்பிற்கும் வரவில்லை.";
+    } else if (missed > 0) {
+        enLine += ` They have missed the last ${missed} ${missed === 1 ? "class" : "classes"}.`;
+        taLine += ` கடந்த ${missed} ${missed === 1 ? "வகுப்பிற்கு" : "வகுப்புகளுக்கு"} வரவில்லை.`;
+    }
+    en.push(enLine,
+        `Silambam gives the best results only with regular practice. It builds strength, focus, discipline and confidence. `
+            + `${s.name} can still catch up quickly. Please send ${s.name} for the next class.`,
+        "If you have any queries, please let me know.");
+    ta.push(taLine,
+        "தொடர்ந்து பயிற்சி செய்தால் தான் சிலம்பத்தில் நல்ல முன்னேற்றம் கிடைக்கும். உடல் வலிமை, கவனம், ஒழுக்கம், தன்னம்பிக்கை வளரும். "
+            + "இப்போதும் எளிதாகத் தொடர முடியும். அடுத்த வகுப்பிற்கு அவசியம் அனுப்பி வைக்கவும்.",
+        "ஏதேனும் சந்தேகம் இருந்தால் தயங்காமல் தொடர்பு கொள்ளவும்.");
+    return [...en, ...ta, `– ${SITE.signature}`].join("\n\n");
+}
+
 // Classes held at the student's location this month, and how many they attended.
 function attendanceStats(student, records) {
     const classes = records.filter((r) => r.location === student.location);
@@ -261,9 +310,9 @@ const locationFilterEl = $("adStudentLocation");
 const statusFilterEl = $("adStudentStatus");
 fillSelect(locationFilterEl, LOCATIONS, { all: "All locations" });
 
-function phoneCell(s) {
+function phoneCell(s, message = "") {
     const td = el("td", "ad-hide-mobile");
-    td.append(s.phone ? phoneLinks(s.phone) : el("span", "ad-sub", "—"));
+    td.append(s.phone ? phoneLinks(s.phone, { message }) : el("span", "ad-sub", "—"));
     return td;
 }
 
@@ -275,6 +324,15 @@ async function renderStudents() {
     let records = [];
     try {
         [records, ...feeMaps] = await Promise.all([attendanceFor(month), ...dueMonths.map((m) => feesFor(m))]);
+    } catch (error) {
+        setStatus(appStatus, friendlyError(error), "error");
+    }
+
+    // Irregular students' WhatsApp messages count missed classes across all months.
+    const irregularPlaces = [...new Set(students.filter((s) => statusOf(s) === "irregular").map((s) => s.location))];
+    const placeRecords = new Map();
+    try {
+        await Promise.all(irregularPlaces.map(async (p) => placeRecords.set(p, await attendanceAt(p))));
     } catch (error) {
         setStatus(appStatus, friendlyError(error), "error");
     }
@@ -330,9 +388,10 @@ async function renderStudents() {
         const mobileTd = el("td", "ad-show-mobile ad-cell-status");
         const stLabel = { regular: "Regular", irregular: "Irregular", discontinued: "Discontinued" }[st];
         mobileTd.append(el("span", `ad-badge ${{ regular: "ad-badge-ok", irregular: "ad-badge-amber" }[st] || "ad-badge-muted"}`, stLabel));
-        if (s.phone) mobileTd.append(phoneLinks(s.phone, { showNumber: false, call: false }));
+        const waMessage = st === "irregular" ? irregularMessage(s, placeRecords.get(s.location) || []) : "";
+        if (s.phone) mobileTd.append(phoneLinks(s.phone, { showNumber: false, call: false, message: waMessage }));
 
-        tr.append(el("td", "ad-cell-roll ad-hide-mobile", s.rollNo || "—"), nameTd, el("td", "", s.location), phoneCell(s),
+        tr.append(el("td", "ad-cell-roll ad-hide-mobile", s.rollNo || "—"), nameTd, el("td", "", s.location), phoneCell(s, waMessage),
             el("td", "ad-hide-mobile", isFree(s) ? "Free" : rupees(s.monthlyFee)), feeTd, mobileTd, attTd);
         return tr;
     }));
@@ -725,7 +784,10 @@ async function renderFees() {
 
     const show = feeShowEl.value;
     const rows = inMonth.filter((s) => show === "all" || (show === "paid") === fees.has(s.id));
-    $("adFeeList").replaceChildren(...rows.map((s) => feeRow(s, fees.get(s.id), month, dueOf(s))));
+    const weekAgo = daysAgo(7);
+    const recentOf = (s) => window6.map((m, i) => feeMaps[i].get(s.id) && { month: m, amount: feeMaps[i].get(s.id).amount, paidOn: feeMaps[i].get(s.id).paidOn })
+        .filter((r) => r && r.paidOn >= weekAgo);
+    $("adFeeList").replaceChildren(...rows.map((s) => feeRow(s, fees.get(s.id), month, dueOf(s), recentOf(s))));
     $("adFeeEmpty").hidden = rows.length > 0;
 }
 
@@ -738,29 +800,54 @@ const longMonth = (m) => monthLabel(m).split(" ")[0];              // "December"
 const tamilMonthOf = (m) => TAMIL_MONTHS[Number(m.slice(5, 7)) - 1];
 const joinList = (items, and) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${and} ${items[items.length - 1]}`);
 
-function feeMessage(s, fee, month, due = []) {
-    const parts = [];
-    if (fee) {
-        const amount = rupees(fee.amount);
-        parts.push(`Fees received for ${s.name} for ${longMonth(month)} month, amount ${amount}, and bill given to your child. Thank you!`,
-            `${s.name} – ${tamilMonthOf(month)} மாத கட்டணம் ${amount} பெற்றுக்கொண்டோம். அதற்கான ரசீது உங்கள் குழந்தையிடம் கொடுக்கப்பட்டுள்ளது. நன்றி!`);
+// Payments recorded in the last 7 days count as "just received".
+function daysAgo(n) {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// recent: [{ month, amount }] paid in the last 7 days; due: unpaid months, oldest first.
+function feeMessage(s, fee, month, due = [], recent = []) {
+    const fee1 = Number(s.monthlyFee || 0);
+    const howToPay = `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`;
+    const howToPayTa = `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`;
+    const list = (months, name) => months.map((m) => `• ${name(m)} – ${rupees(fee1)}`).join("\n");
+    const total = (months) => rupees(months.length * fee1);
+    let en;
+    let ta;
+
+    if (due.length && recent.length) {
+        // Part paid: what was received, then each month still remaining.
+        const got = rupees(recent.reduce((sum, r) => sum + Number(r.amount || 0), 0));
+        const paidMonths = recent.map((r) => r.month);
+        en = [`Hi, we received ${got} for ${s.name}'s fees for ${joinList(paidMonths.map(longMonth), "and")}. Thank you!`,
+            `Still pending:\n${list(due, longMonth)}`,
+            `Total pending: ${total(due)}`,
+            `Please give the balance with your child on the next class, or pay through GPay to ${GPAY_NUMBER} and share the screenshot.`];
+        ta = [`வணக்கம், ${s.name} – ${paidMonths.map(tamilMonthOf).join(", ")} மாத கட்டணம் ${got} பெற்றுக்கொண்டோம். நன்றி!`,
+            `இன்னும் நிலுவையில் உள்ளவை:\n${list(due, tamilMonthOf)}`,
+            `மொத்த நிலுவை: ${total(due)}`,
+            `மீதமுள்ள கட்டணத்தை அடுத்த வகுப்பிற்கு உங்கள் குழந்தையிடம் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`];
+    } else if (due.length > 1) {
+        // Several months pending: each month and the total.
+        en = [`Hi, ${s.name}'s fees are pending for ${due.length} months:\n${list(due, longMonth)}`,
+            `Total pending: ${total(due)}`, howToPay];
+        ta = [`வணக்கம், ${s.name} – ${due.length} மாத கட்டணம் நிலுவையில் உள்ளது:\n${list(due, tamilMonthOf)}`,
+            `மொத்த நிலுவை: ${total(due)}`, howToPayTa];
+    } else if (due.length || !fee) {
+        const m = due[0] || month;
+        en = [`Your ${longMonth(m)} month fees of ${rupees(fee1)} for ${s.name} is pending to pay. ${howToPay}`];
+        ta = [`${s.name} – ${tamilMonthOf(m)} மாத கட்டணம் ${rupees(fee1)} இன்னும் செலுத்தப்படவில்லை. ${howToPayTa}`];
+    } else {
+        // All paid. If several months were paid together this week, name them all.
+        const paid = recent.length > 1 ? recent : [{ month, amount: fee.amount }];
+        const amount = rupees(paid.reduce((sum, r) => sum + Number(r.amount || 0), 0));
+        const months = paid.map((r) => r.month);
+        en = [`Fees received for ${s.name} for ${joinList(months.map(longMonth), "and")} month, amount ${amount}, and bill given to your child. Thank you!`];
+        ta = [`${s.name} – ${months.map(tamilMonthOf).join(", ")} மாத கட்டணம் ${amount} பெற்றுக்கொண்டோம். அதற்கான ரசீது உங்கள் குழந்தையிடம் கொடுக்கப்பட்டுள்ளது. நன்றி!`];
     }
-    if (!fee || due.length) {
-        const months = due.length ? due : [month];
-        const total = rupees(months.length * Number(s.monthlyFee || 0));
-        const howToPay = `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`;
-        const howToPayTa = `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`;
-        if (months.length === 1) {
-            parts.push(`Your ${longMonth(months[0])} month fees of ${total} for ${s.name} is pending to pay. ${howToPay}`,
-                `${s.name} – ${tamilMonthOf(months[0])} மாத கட்டணம் ${total} இன்னும் செலுத்தப்படவில்லை. ${howToPayTa}`);
-        } else {
-            parts.push(`${s.name}'s fees for ${joinList(months.map(longMonth), "and")} (${months.length} months) is pending to pay, total ${total} `
-                    + `(${rupees(s.monthlyFee)} per month). ${howToPay}`,
-                `${s.name} – ${joinList(months.map(tamilMonthOf), "மற்றும்")} (${months.length} மாதங்கள்) கட்டணம் மொத்தம் ${total} இன்னும் செலுத்தப்படவில்லை. ${howToPayTa}`);
-        }
-    }
-    parts.push(`– ${SITE.signature}`);
-    return parts.join("\n\n");
+    return [...en, ...ta, `– ${SITE.signature}`].join("\n\n");
 }
 
 // Split one payment over the unpaid months, oldest first.
@@ -775,13 +862,13 @@ function splitPayment(value, fee, due) {
     return out;
 }
 
-function feeRow(s, fee, month, due) {
+function feeRow(s, fee, month, due, recent = []) {
     const row = el("div", `ad-fee-row ${fee ? "is-paid" : ""}`);
     const who = el("div", "ad-fee-who");
     const details = el("small", "", `${s.location} · ${rupees(s.monthlyFee)}/month`);
     who.append(el("strong", "", s.name), details);
     if (s.phone) {
-        who.append(phoneLinks(s.phone, { message: feeMessage(s, fee, month, due) }));
+        who.append(phoneLinks(s.phone, { message: feeMessage(s, fee, month, due, recent) }));
     } else {
         details.append(" · no phone");
     }
@@ -870,7 +957,6 @@ function payForm(s, due) {
 // and "Show full history" for every month since the student joined.
 //   Oct   6/8 present   Fees paid ₹300
 const historyCache = new Map();           // studentId -> Map(month -> fee doc)
-const locationAttendanceCache = new Map(); // location -> [attendance docs]
 
 async function studentFeeHistory(id) {
     if (historyCache.has(id)) return historyCache.get(id);
@@ -878,13 +964,6 @@ async function studentFeeHistory(id) {
     const map = new Map(snap.docs.map((d) => [d.data().month, d.data()]));
     historyCache.set(id, map);
     return map;
-}
-async function attendanceAt(location) {
-    if (locationAttendanceCache.has(location)) return locationAttendanceCache.get(location);
-    const snap = await getDocs(query(collection(db, "attendance"), where("location", "==", location)));
-    const list = snap.docs.map((d) => d.data());
-    locationAttendanceCache.set(location, list);
-    return list;
 }
 
 function historyLine(s, m, fee, records) {
