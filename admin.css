@@ -442,6 +442,52 @@ textarea.ad-input {
 .ad-badge-warn { background: rgba(248, 81, 73, 0.15); color: #ff7b72; }
 .ad-badge-muted { background: rgba(230, 237, 243, 0.1); color: var(--muted); }
 .ad-badge-amber { background: rgba(210, 153, 34, 0.16); color: #e3b341; }
+.ad-badge-due { background: #da3633; color: #fff; }
+.ad-show-mobile {
+    display: none;
+}
+.ad-cell-status .ad-phone {
+    margin-top: 0.3rem;
+}
+.ad-cell-att {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Last 3 months drop-down on the Monthly Fees tab */
+.ad-fee-history {
+    flex-basis: 100%;
+    border-top: 1px solid var(--line);
+    padding-top: 0.5rem;
+}
+.ad-fee-history summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.ad-history-list {
+    display: grid;
+    gap: 0.35rem;
+    margin-top: 0.5rem;
+}
+.ad-history-row {
+    display: grid;
+    grid-template-columns: 3.6rem 7.5rem auto;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+}
+.ad-history-row .ad-badge {
+    justify-self: start;
+}
+.ad-history-month {
+    font-weight: 600;
+}
+.ad-history-more {
+    margin-top: 0.6rem;
+}
 .ad-cell-roll {
     color: var(--muted);
     font-variant-numeric: tabular-nums;
@@ -786,5 +832,52 @@ textarea.ad-input {
     }
     .ad-input-amount {
         flex: 1;
+    }
+    /* Phones: the WhatsApp choice and Sign out move under the logo instead of
+       making the page wider than the screen. */
+    .ad-topbar {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
+    }
+    .ad-user {
+        margin-left: auto;
+        gap: 0.5rem;
+    }
+    /* Students table on phones: name, location, fee status, present days */
+    .ad-hide-mobile {
+        display: none;
+    }
+    .ad-show-mobile {
+        display: table-cell;
+    }
+    .ad-cell-status .ad-phone {
+        display: flex;
+    }
+    .ad-app {
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+    }
+    .ad-panel .ad-table-wrap {
+        margin-left: -0.75rem;
+        margin-right: -0.75rem;
+    }
+    .ad-table {
+        font-size: 0.85rem;
+    }
+    .ad-table th,
+    .ad-table td {
+        padding: 0.55rem 0.4rem;
+    }
+    .ad-table th {
+        font-size: 0.7rem;
+        letter-spacing: 0.02em;
+    }
+    .ad-table td .ad-badge {
+        margin: 0.1rem 0;
+        padding: 0.12rem 0.45rem;
+        font-size: 0.72rem;
+    }
+    .ad-table td strong {
+        margin-right: 0;
     }
 }

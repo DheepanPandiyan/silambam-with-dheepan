@@ -54,6 +54,22 @@ function lastMonths(count) {
     }
     return out;
 }
+// The given month and the (count - 1) months before it, oldest first.
+function monthsEnding(month, count) {
+    const [y, m] = month.split("-").map(Number);
+    const out = [];
+    for (let i = count - 1; i >= 0; i--) {
+        const d = new Date(y, m - 1 - i, 1);
+        out.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
+    }
+    return out;
+}
+function nextMonth(month) {
+    const [y, m] = month.split("-").map(Number);
+    const d = new Date(y, m, 1);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+const shortMonth = (month) => monthLabel(month).split(" ")[0].slice(0, 3); // "Dec"
 const rupees = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 
 // ---------- tap to call / WhatsApp ----------
@@ -87,7 +103,7 @@ function waHref(digits, message) {
 }
 
 // Number with Call and WhatsApp buttons. `message` pre-fills the WhatsApp chat.
-function phoneLinks(phone, { message = "", showNumber = true, waText = "" } = {}) {
+function phoneLinks(phone, { message = "", showNumber = true, waText = "", call = true } = {}) {
     const wrap = el("span", "ad-phone");
     const digits = phoneDigits(phone);
     if (!digits) {
@@ -106,7 +122,7 @@ function phoneLinks(phone, { message = "", showNumber = true, waText = "" } = {}
         a.addEventListener("keydown", (e) => e.stopPropagation());
         return a;
     };
-    wrap.append(link(`tel:+${digits}`, "ad-phone-call", `Call ${phone}`, ICON_CALL, showNumber ? phone : ""));
+    if (call) wrap.append(link(`tel:+${digits}`, "ad-phone-call", `Call ${phone}`, ICON_CALL, showNumber ? phone : ""));
     const wa = link(waHref(digits, message), "ad-phone-wa", `WhatsApp ${phone}`, ICON_WA, waText);
     // Pick up a change of WhatsApp app without redrawing the list.
     wa.addEventListener("click", () => { wa.href = waHref(digits, message); });
@@ -211,6 +227,18 @@ function attendanceStats(student, records) {
     return { present, total: classes.length };
 }
 
+// Unpaid months are counted over the last 6 months.
+const DUE_WINDOW = 6;
+
+// Fees are only expected from the month a student joined.
+const joinedBy = (s, month) => !s.joinDate || String(s.joinDate).slice(0, 7) <= month;
+
+// How many of these months the student has not paid for (free and discontinued students owe nothing).
+function unpaidCount(s, months, feeMaps) {
+    if (isFree(s) || statusOf(s) === "discontinued") return 0;
+    return months.filter((m, i) => joinedBy(s, m) && !feeMaps[i].has(s.id)).length;
+}
+
 // ---------- tabs ----------
 const tabs = [...document.querySelectorAll(".ad-tab")];
 const panels = [...document.querySelectorAll(".ad-panel")];
@@ -234,7 +262,7 @@ const statusFilterEl = $("adStudentStatus");
 fillSelect(locationFilterEl, LOCATIONS, { all: "All locations" });
 
 function phoneCell(s) {
-    const td = el("td");
+    const td = el("td", "ad-hide-mobile");
     td.append(s.phone ? phoneLinks(s.phone) : el("span", "ad-sub", "—"));
     return td;
 }
@@ -242,10 +270,11 @@ function phoneCell(s) {
 async function renderStudents() {
     const month = thisMonth();
     $("adFeeColHead").textContent = `${monthLabel(month, true)} fee`;
-    let fees = new Map();
+    const dueMonths = monthsEnding(month, DUE_WINDOW);
+    let feeMaps = dueMonths.map(() => new Map());
     let records = [];
     try {
-        [fees, records] = await Promise.all([feesFor(month), attendanceFor(month)]);
+        [records, ...feeMaps] = await Promise.all([attendanceFor(month), ...dueMonths.map((m) => feesFor(m))]);
     } catch (error) {
         setStatus(appStatus, friendlyError(error), "error");
     }
@@ -275,21 +304,36 @@ async function renderStudents() {
         const nameTd = el("td");
         nameTd.append(el("strong", "", s.name));
         const st = statusOf(s);
-        if (st === "discontinued") nameTd.append(el("span", "ad-badge ad-badge-muted", "Discontinued"));
-        if (st === "irregular") nameTd.append(el("span", "ad-badge ad-badge-amber", "Irregular"));
+        if (st === "discontinued") nameTd.append(el("span", "ad-badge ad-badge-muted ad-hide-mobile", "Discontinued"));
+        if (st === "irregular") nameTd.append(el("span", "ad-badge ad-badge-amber ad-hide-mobile", "Irregular"));
         const sub = [s.belt && `${s.belt} belt`, s.batch].filter(Boolean).join(" · ");
         if (sub) nameTd.append(el("small", "ad-cell-sub", sub));
 
-        const paid = fees.get(s.id);
-        const feeTd = el("td");
+        const paid = feeMaps[feeMaps.length - 1].get(s.id);
+        const feeTd = el("td", "ad-hide-mobile");
+        const due = unpaidCount(s, dueMonths, feeMaps);
         if (isFree(s) && !paid) feeTd.append(el("span", "ad-badge ad-badge-muted", "Free"));
-        else feeTd.append(el("span", `ad-badge ${paid ? "ad-badge-ok" : "ad-badge-warn"}`, paid ? "Paid" : "Not paid"));
+        else if (due < 2) feeTd.append(el("span", `ad-badge ${paid ? "ad-badge-ok" : "ad-badge-warn"}`, paid ? "Paid" : "Not paid"));
+        else {
+            // Two or more of the last 6 months unpaid: a red count.
+            const badge = el("span", "ad-badge ad-badge-due", `${due} months due`);
+            badge.title = `Not paid for ${due} of ${dueMonths.map(shortMonth).join(", ")}`;
+            if (paid) feeTd.append(el("span", "ad-badge ad-badge-ok", "Paid"));
+            feeTd.append(badge);
+        }
 
         const { present, total } = attendanceStats(s, records);
-        const attTd = el("td", "", total ? `${present} / ${total} classes` : "—");
+        const attTd = el("td", "ad-cell-att", total ? `${present}/${total}` : "—");
+        if (total) attTd.title = `Present ${present} of ${total} classes this month`;
 
-        tr.append(el("td", "ad-cell-roll", s.rollNo || "—"), nameTd, el("td", "", s.location), phoneCell(s),
-            el("td", "", isFree(s) ? "Free" : rupees(s.monthlyFee)), feeTd, attTd);
+        // Phones only: Regular / Irregular and a WhatsApp button, in place of the fee status.
+        const mobileTd = el("td", "ad-show-mobile ad-cell-status");
+        const stLabel = { regular: "Regular", irregular: "Irregular", discontinued: "Discontinued" }[st];
+        mobileTd.append(el("span", `ad-badge ${{ regular: "ad-badge-ok", irregular: "ad-badge-amber" }[st] || "ad-badge-muted"}`, stLabel));
+        if (s.phone) mobileTd.append(phoneLinks(s.phone, { showNumber: false, call: false }));
+
+        tr.append(el("td", "ad-cell-roll ad-hide-mobile", s.rollNo || "—"), nameTd, el("td", "", s.location), phoneCell(s),
+            el("td", "ad-hide-mobile", isFree(s) ? "Free" : rupees(s.monthlyFee)), feeTd, mobileTd, attTd);
         return tr;
     }));
     $("adStudentEmpty").hidden = shown.length > 0;
@@ -491,6 +535,7 @@ async function deleteStudent(id) {
         await batch.commit();
         feeCache.clear();
         beltCache.clear();
+        historyCache.delete(id);
         await loadStudents();
         closeDrawer();
         setStatus(appStatus, `${s.name} was deleted.`, "ok");
@@ -629,6 +674,7 @@ $("adAttSave").addEventListener("click", async () => {
             date, location, present: [...attPresent].filter((id) => known.has(id)), updatedAt: serverTimestamp()
         });
         attendanceCache.delete(date.slice(0, 7));
+        locationAttendanceCache.clear();
         attDirty = false;
         $("adAttSaved").textContent = `Saved ✓ ${dateLabel(date)} · ${location}`;
         setStatus(appStatus, "Attendance saved.", "ok");
@@ -648,20 +694,23 @@ feeMonthEl.value = thisMonth();
 
 async function renderFees() {
     const month = feeMonthEl.value || thisMonth();
-    let fees;
+    const window6 = monthsEnding(month, DUE_WINDOW);
+    let feeMaps;
     try {
-        fees = await feesFor(month);
+        feeMaps = await Promise.all(window6.map((m) => feesFor(m)));
     } catch (error) {
         setStatus(appStatus, friendlyError(error), "error");
         return;
     }
+    const fees = feeMaps[feeMaps.length - 1];
+    const dueOf = (s) => (isFree(s) ? [] : window6.filter((m, i) => joinedBy(s, m) && !feeMaps[i].has(s.id)));
     const place = feeLocationEl.value;
-    // Active students, plus anyone who already paid for this month.
     // Regular paid students only; anyone who already paid this month is shown too.
     const inMonth = students.filter((s) => ((statusOf(s) === "regular" && !isFree(s)) || fees.has(s.id)) && (!place || s.location === place));
     const paidList = inMonth.filter((s) => fees.has(s.id));
     const collected = paidList.reduce((sum, s) => sum + Number(fees.get(s.id).amount || 0), 0);
-    const pending = inMonth.filter((s) => !fees.has(s.id)).reduce((sum, s) => sum + Number(s.monthlyFee || 0), 0);
+    // Everything still owed over the last 6 months, not just this month.
+    const pending = inMonth.reduce((sum, s) => sum + dueOf(s).length * Number(s.monthlyFee || 0), 0);
 
     const stat = (label, value, tone) => {
         const box = el("div", `ad-stat ${tone || ""}`);
@@ -671,12 +720,12 @@ async function renderFees() {
     $("adFeeStats").replaceChildren(
         stat("Paid", `${paidList.length} / ${inMonth.length}`),
         stat("Collected", rupees(collected), "is-ok"),
-        stat("Pending", rupees(pending), pending ? "is-warn" : "")
+        stat("Pending (6 months)", rupees(pending), pending ? "is-warn" : "")
     );
 
     const show = feeShowEl.value;
     const rows = inMonth.filter((s) => show === "all" || (show === "paid") === fees.has(s.id));
-    $("adFeeList").replaceChildren(...rows.map((s) => feeRow(s, fees.get(s.id), month)));
+    $("adFeeList").replaceChildren(...rows.map((s) => feeRow(s, fees.get(s.id), month, dueOf(s))));
     $("adFeeEmpty").hidden = rows.length > 0;
 }
 
@@ -685,38 +734,63 @@ async function renderFees() {
 const GPAY_NUMBER = SITE.gpayNumber;
 const TAMIL_MONTHS = ["ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்",
     "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்", "நவம்பர்", "டிசம்பர்"];
-function feeMessage(s, fee, month) {
-    const monthName = monthLabel(month).split(" ")[0]; // "December"
-    const tamilMonth = TAMIL_MONTHS[Number(month.slice(5, 7)) - 1];
+const longMonth = (m) => monthLabel(m).split(" ")[0];              // "December"
+const tamilMonthOf = (m) => TAMIL_MONTHS[Number(m.slice(5, 7)) - 1];
+const joinList = (items, and) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${and} ${items[items.length - 1]}`);
+
+function feeMessage(s, fee, month, due = []) {
+    const parts = [];
     if (fee) {
         const amount = rupees(fee.amount);
-        return [
-            `Fees received for ${s.name} for ${monthName} month, amount ${amount}, and bill given to your child. Thank you!`,
-            `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} பெற்றுக்கொண்டோம். அதற்கான ரசீது உங்கள் குழந்தையிடம் கொடுக்கப்பட்டுள்ளது. நன்றி!`,
-            `– ${SITE.signature}`
-        ].join("\n\n");
+        parts.push(`Fees received for ${s.name} for ${longMonth(month)} month, amount ${amount}, and bill given to your child. Thank you!`,
+            `${s.name} – ${tamilMonthOf(month)} மாத கட்டணம் ${amount} பெற்றுக்கொண்டோம். அதற்கான ரசீது உங்கள் குழந்தையிடம் கொடுக்கப்பட்டுள்ளது. நன்றி!`);
     }
-    const amount = rupees(s.monthlyFee);
-    return [
-        `Your ${monthName} month fees of ${amount} for ${s.name} is pending to pay. `
-            + `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
-        `${s.name} – ${tamilMonth} மாத கட்டணம் ${amount} இன்னும் செலுத்தப்படவில்லை. `
-            + `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
-        `– ${SITE.signature}`
-    ].join("\n\n");
+    if (!fee || due.length) {
+        const months = due.length ? due : [month];
+        const total = rupees(months.length * Number(s.monthlyFee || 0));
+        const howToPay = `Please give the fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`;
+        const howToPayTa = `அடுத்த வகுப்பிற்கு வரும்போது உங்கள் குழந்தையிடம் கட்டணத்தைக் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`;
+        if (months.length === 1) {
+            parts.push(`Your ${longMonth(months[0])} month fees of ${total} for ${s.name} is pending to pay. ${howToPay}`,
+                `${s.name} – ${tamilMonthOf(months[0])} மாத கட்டணம் ${total} இன்னும் செலுத்தப்படவில்லை. ${howToPayTa}`);
+        } else {
+            parts.push(`${s.name}'s fees for ${joinList(months.map(longMonth), "and")} (${months.length} months) is pending to pay, total ${total} `
+                    + `(${rupees(s.monthlyFee)} per month). ${howToPay}`,
+                `${s.name} – ${joinList(months.map(tamilMonthOf), "மற்றும்")} (${months.length} மாதங்கள்) கட்டணம் மொத்தம் ${total} இன்னும் செலுத்தப்படவில்லை. ${howToPayTa}`);
+        }
+    }
+    parts.push(`– ${SITE.signature}`);
+    return parts.join("\n\n");
 }
 
-function feeRow(s, fee, month) {
+// Split one payment over the unpaid months, oldest first.
+// ₹900 at ₹300/month against 5 months due pays the 3 oldest; the 2 latest stay due.
+// Anything left over that is less than a full month is added to the last month paid.
+function splitPayment(value, fee, due) {
+    if (!due.length) return [];
+    if (!(fee > 0) || value < fee) return [{ month: due[0], amount: value }];
+    const count = Math.min(due.length, Math.floor(value / fee));
+    const out = due.slice(0, count).map((m) => ({ month: m, amount: fee }));
+    out[out.length - 1].amount += value - count * fee;
+    return out;
+}
+
+function feeRow(s, fee, month, due) {
     const row = el("div", `ad-fee-row ${fee ? "is-paid" : ""}`);
     const who = el("div", "ad-fee-who");
     const details = el("small", "", `${s.location} · ${rupees(s.monthlyFee)}/month`);
     who.append(el("strong", "", s.name), details);
     if (s.phone) {
-        who.append(phoneLinks(s.phone, { message: feeMessage(s, fee, month) }));
+        who.append(phoneLinks(s.phone, { message: feeMessage(s, fee, month, due) }));
     } else {
         details.append(" · no phone");
     }
     const action = el("div", "ad-fee-action");
+    const dueBadge = () => {
+        const b = el("span", "ad-badge ad-badge-due", `${due.length} months due · ${rupees(due.length * Number(s.monthlyFee || 0))}`);
+        b.title = `Not paid: ${due.map(shortMonth).join(", ")}`;
+        return b;
+    };
 
     if (fee) {
         action.append(el("span", "ad-badge ad-badge-ok", `Paid ${rupees(fee.amount)} · ${fee.method} · ${dateLabel(fee.paidOn)}`));
@@ -728,6 +802,7 @@ function feeRow(s, fee, month) {
             try {
                 await deleteDoc(doc(db, "fees", `${s.id}_${month}`));
                 feeCache.get(month)?.delete(s.id);
+                historyCache.delete(s.id);
                 renderFees();
             } catch (error) {
                 setStatus(appStatus, friendlyError(error), "error");
@@ -735,41 +810,145 @@ function feeRow(s, fee, month) {
             }
         });
         action.append(undo);
+        // Paid this month but older months still due: show them and let them be paid here.
+        if (due.length) action.append(dueBadge(), ...payForm(s, due));
     } else {
-        const amount = el("input", "ad-input ad-input-amount");
-        amount.type = "number";
-        amount.min = "0";
-        amount.step = "1";
-        amount.value = s.monthlyFee ?? "";
-        amount.setAttribute("aria-label", `Amount paid by ${s.name}`);
-        const method = el("select", "ad-input ad-input-method");
-        method.setAttribute("aria-label", "Payment method");
-        PAY_METHODS.forEach((m) => method.append(new Option(m, m)));
-        const pay = el("button", "ad-btn ad-btn-primary ad-btn-small", "Mark paid");
-        pay.type = "button";
-        pay.addEventListener("click", async () => {
-            const value = Number(amount.value);
-            if (amount.value === "" || !Number.isInteger(value) || value < 0) {
-                setStatus(appStatus, "Enter the amount as a whole number of rupees.", "error");
-                amount.focus();
-                return;
-            }
-            pay.disabled = true;
-            const record = { studentId: s.id, month, amount: value, method: method.value, paidOn: todayStr(), updatedAt: serverTimestamp() };
-            try {
-                await setDoc(doc(db, "fees", `${s.id}_${month}`), record);
-                (await feesFor(month)).set(s.id, record);
-                setStatus(appStatus, `${s.name}: ${monthLabel(month)} fee marked paid.`, "ok");
-                renderFees();
-            } catch (error) {
-                setStatus(appStatus, friendlyError(error), "error");
-                pay.disabled = false;
-            }
-        });
-        action.append(el("span", "ad-badge ad-badge-warn", "Not paid"), amount, method, pay);
+        if (!due.length) due = [month];
+        action.append(due.length > 1 ? dueBadge() : el("span", "ad-badge ad-badge-warn", "Not paid"), ...payForm(s, due));
     }
-    row.append(who, action);
+    row.append(who, action, feeHistory(s, month));
     return row;
+}
+
+// Amount, method and "Mark paid". The amount starts at the total due.
+function payForm(s, due) {
+    const fee = Number(s.monthlyFee || 0);
+    const amount = el("input", "ad-input ad-input-amount");
+    amount.type = "number";
+    amount.min = "0";
+    amount.step = "1";
+    amount.value = fee ? String(fee * due.length) : "";
+    amount.setAttribute("aria-label", `Amount paid by ${s.name}`);
+    const method = el("select", "ad-input ad-input-method");
+    method.setAttribute("aria-label", "Payment method");
+    PAY_METHODS.forEach((m) => method.append(new Option(m, m)));
+    const pay = el("button", "ad-btn ad-btn-primary ad-btn-small", "Mark paid");
+    pay.type = "button";
+    pay.addEventListener("click", async () => {
+        const value = Number(amount.value);
+        if (amount.value === "" || !Number.isInteger(value) || value < 0) {
+            setStatus(appStatus, "Enter the amount as a whole number of rupees.", "error");
+            amount.focus();
+            return;
+        }
+        const parts = splitPayment(value, fee, due);
+        const paidMonths = parts.map((p) => shortMonth(p.month));
+        const left = due.slice(parts.length);
+        if (due.length > 1 && !confirm(`${s.name}: ${rupees(value)} will be marked paid for ${joinList(paidMonths, "and")}.`
+            + (left.length ? `\n\nStill due: ${joinList(left.map(shortMonth), "and")} (${rupees(left.length * fee)}).` : "\n\nNothing will be left due."))) return;
+        pay.disabled = true;
+        const paidOn = todayStr();
+        try {
+            const batch = writeBatch(db);
+            const records = parts.map((p) => ({ studentId: s.id, month: p.month, amount: p.amount, method: method.value, paidOn, updatedAt: serverTimestamp() }));
+            records.forEach((r) => batch.set(doc(db, "fees", `${s.id}_${r.month}`), r));
+            await batch.commit();
+            for (const r of records) (await feesFor(r.month)).set(s.id, r);
+            historyCache.delete(s.id);
+            setStatus(appStatus, `${s.name}: fees marked paid for ${joinList(paidMonths, "and")}.`
+                + (left.length ? ` Still due: ${joinList(left.map(shortMonth), "and")}.` : ""), "ok");
+            renderFees();
+        } catch (error) {
+            setStatus(appStatus, friendlyError(error), "error");
+            pay.disabled = false;
+        }
+    });
+    return [amount, method, pay];
+}
+
+// Drop-down at the end of each fee row: attendance and fees for the last 3 months,
+// and "Show full history" for every month since the student joined.
+//   Oct   6/8 present   Fees paid ₹300
+const historyCache = new Map();           // studentId -> Map(month -> fee doc)
+const locationAttendanceCache = new Map(); // location -> [attendance docs]
+
+async function studentFeeHistory(id) {
+    if (historyCache.has(id)) return historyCache.get(id);
+    const snap = await getDocs(query(collection(db, "fees"), where("studentId", "==", id)));
+    const map = new Map(snap.docs.map((d) => [d.data().month, d.data()]));
+    historyCache.set(id, map);
+    return map;
+}
+async function attendanceAt(location) {
+    if (locationAttendanceCache.has(location)) return locationAttendanceCache.get(location);
+    const snap = await getDocs(query(collection(db, "attendance"), where("location", "==", location)));
+    const list = snap.docs.map((d) => d.data());
+    locationAttendanceCache.set(location, list);
+    return list;
+}
+
+function historyLine(s, m, fee, records) {
+    const line = el("div", "ad-history-row");
+    const { present, total } = attendanceStats(s, records);
+    const label = m.slice(0, 4) === thisMonth().slice(0, 4) ? shortMonth(m) : `${shortMonth(m)} ${m.slice(2, 4)}`;
+    line.append(el("span", "ad-history-month", label),
+        el("span", "ad-history-att", total ? `${present}/${total} present` : "No classes"));
+    if (fee) line.append(el("span", "ad-badge ad-badge-ok", `Fees paid ${rupees(fee.amount)}`));
+    else if (!joinedBy(s, m)) line.append(el("span", "ad-badge ad-badge-muted", "Not joined"));
+    else if (isFree(s)) line.append(el("span", "ad-badge ad-badge-muted", "Free"));
+    else line.append(el("span", "ad-badge ad-badge-warn", "Fees not paid"));
+    return line;
+}
+
+function feeHistory(s, month) {
+    const box = el("details", "ad-fee-history");
+    box.append(el("summary", "", "Last 3 months"));
+    const list = el("div", "ad-history-list");
+    const more = el("button", "ad-btn ad-btn-ghost ad-btn-small ad-history-more", "Show full history");
+    more.type = "button";
+    box.append(list, more);
+    let loaded = false;
+    box.addEventListener("toggle", async () => {
+        if (!box.open || loaded) return;
+        loaded = true;
+        list.replaceChildren(el("span", "ad-sub", "Loading…"));
+        const months = monthsEnding(month, 3);
+        try {
+            const [feeMaps, attMaps] = await Promise.all([
+                Promise.all(months.map((m) => feesFor(m))),
+                Promise.all(months.map((m) => attendanceFor(m)))
+            ]);
+            list.replaceChildren(...months.map((m, i) => historyLine(s, m, feeMaps[i].get(s.id), attMaps[i])));
+        } catch (error) {
+            loaded = false;
+            list.replaceChildren(el("span", "ad-sub", friendlyError(error)));
+        }
+    });
+    more.addEventListener("click", async () => {
+        more.disabled = true;
+        more.textContent = "Loading…";
+        try {
+            const [fees, records] = await Promise.all([studentFeeHistory(s.id), attendanceAt(s.location)]);
+            // From the month they joined (or their first payment / class) up to this month.
+            const firsts = [
+                s.joinDate && String(s.joinDate).slice(0, 7),
+                ...fees.keys(),
+                ...records.filter((r) => Array.isArray(r.present) && r.present.includes(s.id)).map((r) => r.date.slice(0, 7))
+            ].filter((m) => m && m <= month).sort();
+            const first = firsts[0] || month;
+            const months = [];
+            for (let m = first; m <= month; m = nextMonth(m)) months.push(m);
+            list.replaceChildren(...months.map((m) => historyLine(s, m, fees.get(m),
+                records.filter((r) => r.date.startsWith(m)))));
+            box.querySelector("summary").textContent = `Full history · ${months.length} months`;
+            more.remove();
+        } catch (error) {
+            more.disabled = false;
+            more.textContent = "Show full history";
+            setStatus(appStatus, friendlyError(error), "error");
+        }
+    });
+    return box;
 }
 [feeMonthEl, feeLocationEl, feeShowEl].forEach((c) => c.addEventListener("change", renderFees));
 
