@@ -926,7 +926,7 @@ function feeRow(s, fee, month, due, recent = []) {
     }
     const action = el("div", "ad-fee-action");
     const dueBadge = () => {
-        const b = el("span", "ad-badge ad-badge-due", `${due.length} months due · ${rupees(due.length * Number(s.monthlyFee || 0))}`);
+        const b = el("span", "ad-badge ad-badge-due ad-fee-flag", `${due.length} ${due.length === 1 ? "month" : "months"} due · ${rupees(due.length * Number(s.monthlyFee || 0))}`);
         b.title = `Not paid: ${due.map(shortMonth).join(", ")}`;
         return b;
     };
@@ -950,10 +950,15 @@ function feeRow(s, fee, month, due, recent = []) {
         });
         action.append(undo);
         // Paid this month but older months still due: show them and let them be paid here.
-        if (due.length) action.append(dueBadge(), ...payForm(s, due));
+        if (due.length) {
+            row.classList.add("has-flag", "has-flag-wide");
+            action.append(dueBadge(), ...payForm(s, due));
+        }
     } else {
         if (!due.length) due = [month];
-        action.append(due.length > 1 ? dueBadge() : el("span", "ad-badge ad-badge-warn", "Not paid"), ...payForm(s, due));
+        row.classList.add("has-flag");
+        if (due.length > 1) row.classList.add("has-flag-wide");
+        action.append(due.length > 1 ? dueBadge() : el("span", "ad-badge ad-badge-warn ad-fee-flag", "Not paid"), ...payForm(s, due));
     }
     row.append(who, action, feeHistory(s, month));
     return row;

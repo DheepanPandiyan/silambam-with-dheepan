@@ -832,6 +832,30 @@ textarea.ad-input {
     }
     .ad-input-amount {
         flex: 1;
+        min-width: 5rem;
+    }
+    /* Phones: "Not paid" / "months due" sits in the card's top-right corner,
+       leaving the whole line for the amount, method and Mark paid. */
+    .ad-fee-row.has-flag {
+        position: relative;
+    }
+    .ad-fee-row.has-flag .ad-fee-who {
+        padding-right: 6.5rem;
+    }
+    .ad-fee-row.has-flag .ad-fee-who .ad-phone {
+        margin-right: -6.5rem;
+    }
+    .ad-fee-row.has-flag-wide .ad-fee-who {
+        padding-right: 9.5rem;
+    }
+    .ad-fee-row.has-flag-wide .ad-fee-who .ad-phone {
+        margin-right: -9.5rem;
+    }
+    .ad-fee-flag {
+        position: absolute;
+        top: 0.75rem;
+        right: 0.9rem;
+        margin: 0;
     }
     /* Phones: the WhatsApp choice and Sign out move under the logo instead of
        making the page wider than the screen. */
