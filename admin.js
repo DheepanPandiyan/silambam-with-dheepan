@@ -1098,6 +1098,9 @@ const BELT_STEPS = {
     Orange: { to: "Green", fee: 1000 },
     Green: { to: "Blue", fee: 1100 }
 };
+// Belt fees that differ at one location: { location: { fromBelt: fee } }.
+// Onangudi: White → Yellow belt is ₹700 (+ dress ₹800 = ₹1,500).
+const BELT_LOCATION_FEES = { Onangudi: { White: 700 } };
 const TAMIL_BELTS = { White: "வெள்ளை", Yellow: "மஞ்சள்", Orange: "ஆரஞ்சு", Green: "பச்சை", Blue: "நீல" };
 const DEFAULT_BELT_EVENT = "2026-12-25";
 const beltCache = new Map();        // event date -> Map(studentId -> belt fee doc)
@@ -1115,7 +1118,8 @@ function beltDue(s, { dress } = {}) {
     const step = BELT_STEPS[currentBelt(s)];
     if (!step) return null;
     const withDress = Boolean(step.dress) && dress !== false;
-    return { from: currentBelt(s), to: step.to, belt: step.fee, dress: withDress, total: step.fee + (withDress ? DRESS_FEE : 0) };
+    const fee = BELT_LOCATION_FEES[s.location]?.[currentBelt(s)] ?? step.fee;
+    return { from: currentBelt(s), to: step.to, belt: fee, dress: withDress, total: fee + (withDress ? DRESS_FEE : 0) };
 }
 function beltDueText(due) {
     return due.dress ? `${rupees(due.total)} (dress ${rupees(DRESS_FEE)} + belt ${rupees(due.belt)})` : rupees(due.total);
