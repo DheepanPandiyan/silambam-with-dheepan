@@ -29,7 +29,8 @@ const SITES = {
         gpayNumber: "8940235872",
         locations: ["Pudukkottai"],   // more can be added from the admin page
         defaultFee: 300,               // pre-filled for new students
-        beltFees: false
+        beltFees: false,
+        publicSite: false             // no course website: the logo stays on the admin page
     }
 };
 

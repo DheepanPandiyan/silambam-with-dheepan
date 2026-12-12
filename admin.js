@@ -351,6 +351,19 @@ function showTab(name) {
     if (name === "belt" && SITE.beltFees) renderBeltFees();
 }
 tabs.forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
+// Instructors without the course website: the logo opens the Students list
+// (or reloads the sign-in page) instead of the public home page.
+if (SITE.publicSite === false) {
+    const brand = document.querySelector(".ad-brand");
+    brand.href = location.pathname + location.search;
+    brand.setAttribute("aria-label", "Admin home");
+    brand.addEventListener("click", (e) => {
+        if (appEl.hidden) return; // not signed in: plain reload
+        e.preventDefault();
+        showTab("students");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+}
 // Instructors without belt fee collection do not see the Belt Fees tab.
 if (!SITE.beltFees) document.querySelector('.ad-tab[data-tab="belt"]').hidden = true;
 
