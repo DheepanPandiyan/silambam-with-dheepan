@@ -1140,8 +1140,8 @@ async function renderBeltFees() {
     }
     const place = beltLocationEl.value;
     const beltFilter = beltFilterEl.value;
-    // Students who are not discontinued and can move up a belt, plus anyone who already paid.
-    const list = students.filter((s) => ((statusOf(s) !== "discontinued" && beltDue(s)) || paid.has(s.id))
+    // Regular students who can move up a belt, plus anyone who already paid.
+    const list = students.filter((s) => ((statusOf(s) === "regular" && beltDue(s)) || paid.has(s.id))
         && (!place || s.location === place)
         && (!beltFilter || (paid.get(s.id)?.fromBelt || currentBelt(s)) === beltFilter));
     const paidList = list.filter((s) => paid.has(s.id));
@@ -1161,6 +1161,72 @@ async function renderBeltFees() {
     const rows = list.filter((s) => show === "all" || (show === "paid") === paid.has(s.id));
     $("adBeltList").replaceChildren(...rows.map((s) => beltRow(s, paid.get(s.id), event)));
     $("adBeltEmpty").hidden = rows.length > 0;
+    renderBeltGroupMessages(event, paid, place);
+}
+
+// One message per location listing the regular students who still need to pay,
+// to send to that location's parents' WhatsApp group.
+function beltGroupMessage(location, pending, event) {
+    const [y, m, d] = event.split("-").map(Number);
+    const dateEn = `${d} ${monthLabel(event.slice(0, 7)).split(" ")[0]} ${y}`;
+    const dateTa = `${d} ${TAMIL_MONTHS[m - 1]} ${y}`;
+    const lines = pending.map((s, i) => {
+        const due = beltDue(s);
+        const extra = due.dress ? ` (belt ${rupees(due.belt)} + dress ${rupees(DRESS_FEE)})` : "";
+        return `${i + 1}. ${s.name} – ${due.to} belt / ${TAMIL_BELTS[due.to] || due.to} பெல்ட் – ${rupees(due.total)}${extra}`;
+    });
+    return [
+        `Belt function – ${dateEn}\nபெல்ட் விழா – ${dateTa}`,
+        `${location} – students who still need to pay belt fees\nபெல்ட் கட்டணம் இன்னும் செலுத்த வேண்டிய மாணவர்கள்:`,
+        lines.join("\n"),
+        `Total: ${pending.length} ${pending.length === 1 ? "student" : "students"}\nமொத்தம்: ${pending.length} மாணவர்கள்`,
+        `Please give the belt fees with your child on the next class, or you can pay through GPay to ${GPAY_NUMBER} and share the screenshot.`,
+        `அடுத்த வகுப்பிற்கு வரும்போது பெல்ட் கட்டணத்தை உங்கள் குழந்தையிடம் கொடுத்து அனுப்பவும், அல்லது ${GPAY_NUMBER} என்ற எண்ணிற்கு GPay மூலம் செலுத்தி, அதன் ஸ்கிரீன்ஷாட்டை அனுப்பவும்.`,
+        `– ${SITE.signature}`
+    ].join("\n\n");
+}
+
+// WhatsApp link with no number: WhatsApp asks which chat or group to send it to.
+function waShareHref(message) {
+    const web = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    if (!IS_ANDROID) return web;
+    return `intent://send?text=${encodeURIComponent(message)}#Intent;scheme=whatsapp;package=${WA_PACKAGES[waApp()]};S.browser_fallback_url=${encodeURIComponent(web)};end`;
+}
+
+function renderBeltGroupMessages(event, paid, place) {
+    const box = $("adBeltGroup");
+    const places = place ? [place] : LOCATIONS.filter((l) => students.some((s) => s.location === l));
+    const cards = places.map((location) => {
+        const pending = students.filter((s) => s.location === location && statusOf(s) === "regular" && beltDue(s) && !paid.has(s.id));
+        const card = el("div", "ad-group-msg");
+        card.append(el("strong", "", location),
+            el("span", "ad-sub", pending.length ? `${pending.length} still to pay` : "Everyone has paid"));
+        if (!pending.length) return card;
+        const message = beltGroupMessage(location, pending, event);
+        const wa = el("a", "ad-btn ad-btn-primary ad-btn-small", "Send list on WhatsApp");
+        wa.href = waShareHref(message);
+        wa.addEventListener("click", () => { wa.href = waShareHref(message); });
+        if (!IS_ANDROID) {
+            wa.target = "_blank";
+            wa.rel = "noopener";
+        }
+        const copy = el("button", "ad-btn ad-btn-ghost ad-btn-small", "Copy");
+        copy.type = "button";
+        copy.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(message);
+                copy.textContent = "Copied ✓";
+                setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+            } catch {
+                setStatus(appStatus, "Could not copy. Use “Send list on WhatsApp” instead.", "error");
+            }
+        });
+        const actions = el("div", "ad-group-msg-actions");
+        actions.append(wa, copy);
+        card.append(actions);
+        return card;
+    });
+    box.replaceChildren(el("h3", "", "Pending list for parents' groups"), ...cards);
 }
 
 // WhatsApp messages on the Belt Fees page: English, then Tamil.

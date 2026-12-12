@@ -680,6 +680,35 @@ textarea.ad-input {
 .ad-input-method {
     width: 90px;
 }
+/* Belt Fees: pending list message per location */
+.ad-group-msgs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+.ad-group-msgs h3 {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 0.95rem;
+}
+.ad-group-msg {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel-2);
+}
+.ad-group-msg-actions a {
+    text-decoration: none;
+}
+.ad-group-msg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+}
 .ad-belt-dress {
     display: inline-flex;
     align-items: center;
