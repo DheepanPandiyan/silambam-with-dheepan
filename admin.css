@@ -657,6 +657,9 @@ textarea.ad-input {
     border-radius: 12px;
     background: var(--panel-2);
 }
+.ad-fee-row.is-partial {
+    border-left-color: #e3b341;
+}
 .ad-fee-row.is-paid {
     border-left-color: var(--green);
 }
