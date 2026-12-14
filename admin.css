@@ -937,3 +937,682 @@ textarea.ad-input {
         margin-right: 0;
     }
 }
+
+/* ==========================================================================
+   Phone-first layout: menu, icon tabs (a bottom bar on phones), sticky search
+   with a Filter sheet, compact student and fee cards, one-tap fee collection.
+   ========================================================================== */
+:root {
+    --topbar-h: 60px;
+    --nav-h: 0px;
+}
+.ad-menu-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    flex: none;
+}
+.ad-menu-btn svg,
+.ad-filter-btn svg,
+.ad-tab svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.ad-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+}
+
+/* Sheets: centred boxes on computers, sliding up from the bottom on phones */
+.ad-sheet {
+    width: min(440px, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    margin: auto;
+    padding: 1.2rem;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.ad-sheet[open] {
+    display: grid;
+    gap: 0.9rem;
+}
+.ad-sheet::backdrop {
+    background: rgba(0, 0, 0, 0.6);
+}
+.ad-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+.ad-sheet-head h2 {
+    font-size: 1.15rem;
+}
+.ad-sheet > label {
+    display: grid;
+    gap: 0.35rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+.ad-sheet > label .ad-input {
+    min-height: 46px;
+    font-size: 1rem;
+}
+.ad-sheet-actions {
+    display: flex;
+    gap: 0.6rem;
+    margin-top: 0.3rem;
+}
+.ad-sheet-actions .ad-btn {
+    flex: 1;
+    min-height: 48px;
+}
+
+/* Menu */
+.ad-menu-list {
+    display: grid;
+    gap: 0.5rem;
+}
+.ad-menu-item {
+    display: grid;
+    gap: 0.15rem;
+    width: 100%;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel-2);
+    color: var(--text);
+    font: 600 1rem 'Outfit', sans-serif;
+    text-align: left;
+    white-space: normal;
+    cursor: pointer;
+}
+.ad-menu-item small {
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 400;
+}
+button.ad-menu-item:hover,
+button.ad-menu-item:focus-visible {
+    border-color: var(--gold);
+    outline: none;
+}
+.ad-menu-item.ad-wa-app {
+    display: grid;
+    cursor: default;
+}
+.ad-menu-item .ad-input {
+    width: 100%;
+    margin-top: 0.35rem;
+    padding: 0.55rem 0.7rem;
+}
+.ad-menu-danger {
+    color: #ff7b72;
+}
+
+/* Search + Filter bar: stays under the header while the list scrolls */
+.ad-toolbar {
+    position: sticky;
+    top: var(--topbar-h);
+    z-index: 15;
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+    padding: 0.5rem 0;
+    background: var(--panel);
+}
+.ad-search {
+    flex: 1;
+    min-height: 44px;
+    padding-left: 2.3rem;
+    background: var(--panel-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E") no-repeat 0.75rem center / 18px;
+    font-size: 1rem;
+}
+.ad-toolbar-select {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 48%;
+    min-height: 44px;
+    font-weight: 600;
+}
+.ad-filter-btn {
+    min-height: 44px;
+    padding: 0.5rem 0.85rem;
+}
+.ad-filter-btn.is-active {
+    border-color: var(--gold);
+    color: var(--gold);
+}
+.ad-filter-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.3rem;
+    height: 1.3rem;
+    padding: 0 0.3rem;
+    border-radius: 999px;
+    background: var(--gold);
+    color: #000;
+    font-size: 0.75rem;
+}
+.ad-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+}
+.ad-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.45rem 0.35rem 0.75rem;
+    border: 1px solid rgba(242, 106, 27, 0.5);
+    border-radius: 999px;
+    background: rgba(242, 106, 27, 0.12);
+    color: var(--text);
+    font: 500 0.85rem 'Outfit', sans-serif;
+    cursor: pointer;
+}
+.ad-chip-x {
+    display: inline-grid;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.12);
+    font-size: 0.65rem;
+}
+
+/* ‹ date / month › */
+.ad-stepper {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: 420px;
+    margin-bottom: 0.75rem;
+}
+.ad-stepper .ad-input {
+    flex: 1;
+    min-height: 46px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    text-align: center;
+}
+.ad-stepper .ad-icon-btn {
+    flex: none;
+    width: 46px;
+    height: 46px;
+    font-size: 1.7rem;
+    line-height: 1;
+}
+
+/* Fee cards */
+.ad-fee-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+    gap: 0.55rem;
+}
+.ad-fee-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.35rem 0.6rem;
+}
+.ad-fee-head .ad-fee-who {
+    flex: 1 1 55%;
+    gap: 0.1rem;
+}
+.ad-fee-head .ad-fee-who strong {
+    font-size: 1.02rem;
+}
+.ad-fee-head > .ad-badge {
+    margin: 0.1rem 0 0;
+}
+.ad-fee-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+.ad-fee-contact {
+    display: flex;
+    margin-right: auto;
+}
+.ad-fee-contact .ad-phone a {
+    min-width: 40px;
+    min-height: 40px;
+}
+.ad-fee-when {
+    font-size: 0.85rem;
+}
+.ad-collect {
+    min-height: 42px;
+    min-width: 8.5rem;
+}
+.ad-pay {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+}
+.ad-pay-amount {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+    white-space: nowrap;
+}
+.ad-pay-amount .ad-input {
+    width: 100%;
+    min-height: 46px;
+    font-size: 1.15rem;
+    font-weight: 600;
+}
+.ad-pay-hint {
+    font-size: 0.82rem;
+}
+.ad-pay-methods {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+}
+.ad-pay-method {
+    min-height: 50px;
+    border-color: rgba(46, 160, 67, 0.55);
+    background: rgba(46, 160, 67, 0.16);
+    color: #56d364;
+    font-size: 1.05rem;
+}
+.ad-pay-method:not(:disabled):hover {
+    background: rgba(46, 160, 67, 0.28);
+}
+.ad-list-divider {
+    margin: 0.75rem 0 0.1rem;
+    color: var(--muted);
+    font-size: 0.78rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+.ad-list-divider:first-child {
+    margin-top: 0;
+}
+
+/* Profile: what is due, then details as text */
+.ad-profile-collect {
+    display: grid;
+    gap: 0.6rem;
+    margin-bottom: 1rem;
+    padding: 0.9rem;
+    border: 1px solid rgba(248, 81, 73, 0.4);
+    border-radius: 14px;
+    background: rgba(248, 81, 73, 0.07);
+}
+.ad-collect-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem 0.6rem;
+}
+.ad-collect-head strong {
+    color: #ff7b72;
+    font-size: 1.15rem;
+}
+.ad-details-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 1.25rem;
+}
+.ad-drawer-body .ad-details-head h3 {
+    margin: 0;
+}
+.ad-details {
+    display: grid;
+    grid-template-columns: minmax(7rem, auto) 1fr;
+    gap: 0.45rem 0.9rem;
+    margin-top: 0.6rem;
+    font-size: 0.95rem;
+}
+.ad-details dt {
+    color: var(--muted);
+}
+.ad-details dd {
+    overflow-wrap: anywhere;
+}
+.ad-only-mobile {
+    display: none;
+}
+
+/* Messages show as a toast at the bottom, so they are seen wherever you are on the page */
+.ad-app-status:not(:empty) {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--nav-h) + 1rem);
+    z-index: 70;
+    width: min(480px, calc(100vw - 1.5rem));
+    margin: 0;
+    padding: 0.75rem 1rem;
+    transform: translateX(-50%);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #1b2b47;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.ad-app-status[data-tone="ok"] { border-color: rgba(46, 160, 67, 0.6); }
+.ad-app-status[data-tone="error"] { border-color: rgba(248, 81, 73, 0.6); }
+
+@media (max-width: 640px) {
+    :root {
+        --nav-h: calc(62px + env(safe-area-inset-bottom));
+    }
+    body {
+        padding-bottom: var(--nav-h);
+    }
+    .ad-topbar {
+        flex-wrap: nowrap;
+        padding: 0.5rem 0.9rem;
+    }
+    .ad-brand {
+        font-size: 1.05rem;
+    }
+    .ad-brand img {
+        width: 30px;
+        height: 30px;
+    }
+
+    /* Bottom bar */
+    .ad-tabs {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 30;
+        gap: 0;
+        margin: 0;
+        padding: 0.3rem 0.25rem calc(0.3rem + env(safe-area-inset-bottom));
+        overflow: visible;
+        border: 0;
+        border-top: 1px solid var(--line);
+        border-radius: 0;
+        background: rgba(11, 20, 38, 0.97);
+        backdrop-filter: blur(10px);
+    }
+    .ad-tab {
+        flex-direction: column;
+        gap: 0.2rem;
+        min-height: 54px;
+        padding: 0.35rem 0.2rem;
+        font-size: 0.72rem;
+    }
+    .ad-tab svg {
+        width: 24px;
+        height: 24px;
+    }
+    .ad-tab[aria-selected="true"] {
+        background: transparent;
+        color: var(--gold);
+    }
+    .ad-tab[aria-selected="true"] svg {
+        stroke-width: 2.3;
+    }
+
+    /* Pages use the full width */
+    .ad-app {
+        padding: 0.75rem 0.75rem 1.5rem;
+    }
+    .ad-plan-banner {
+        margin: 0 0 0.75rem;
+    }
+    .ad-panel {
+        padding: 0;
+        border: 0;
+        background: transparent;
+    }
+    .ad-panel-head {
+        align-items: center;
+        margin-bottom: 0.5rem;
+    }
+    .ad-panel-head h2 {
+        font-size: 1.3rem;
+    }
+    .ad-help {
+        display: none;
+    }
+    .ad-toolbar {
+        margin-left: -0.75rem;
+        margin-right: -0.75rem;
+        padding: 0.5rem 0.75rem;
+        background: var(--bg);
+    }
+    .ad-stepper {
+        max-width: none;
+    }
+    .ad-save-row {
+        bottom: var(--nav-h);
+        margin-left: -0.75rem;
+        margin-right: -0.75rem;
+        padding: 0.6rem 0.75rem;
+        background: var(--bg);
+    }
+
+    /* + Add student floats above the bottom bar */
+    .ad-fab {
+        position: fixed;
+        right: 1rem;
+        bottom: calc(var(--nav-h) + 1rem);
+        z-index: 25;
+        width: 58px;
+        height: 58px;
+        padding: 0;
+        border-radius: 50%;
+        font-size: 2rem;
+        font-weight: 400;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+    .ad-fab-text {
+        display: none;
+    }
+    .ad-app-status:not(:empty) {
+        bottom: calc(var(--nav-h) + 5.25rem);
+    }
+
+    .ad-sheet {
+        width: 100%;
+        max-width: 100%;
+        max-height: 88vh;
+        margin: auto 0 0;
+        padding-bottom: calc(1.2rem + env(safe-area-inset-bottom));
+        border-radius: 20px 20px 0 0;
+    }
+
+    /* Totals: one row of three */
+    .ad-stats {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.4rem;
+        margin-bottom: 0.25rem;
+    }
+    .ad-stats .ad-stat:first-child {
+        grid-column: auto;
+    }
+    .ad-stat {
+        padding: 0.5rem 0.6rem;
+    }
+    .ad-stat span {
+        font-size: 0.72rem;
+    }
+    .ad-stat strong {
+        font-size: 1.05rem;
+    }
+
+    /* Students: compact cards instead of a table */
+    .ad-panel .ad-table-wrap {
+        margin: 0;
+        overflow: visible;
+        border: 0;
+    }
+    .ad-table,
+    .ad-table tbody {
+        display: block;
+    }
+    .ad-table thead {
+        display: none;
+    }
+    .ad-table tbody tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "name status" "place att";
+        align-items: center;
+        gap: 0.1rem 0.6rem;
+        margin-bottom: 0.4rem;
+        padding: 0.65rem 0.8rem;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--panel);
+    }
+    .ad-table td {
+        padding: 0;
+        border: 0;
+    }
+    .ad-table td:nth-child(2) {
+        grid-area: name;
+        min-width: 0;
+    }
+    .ad-table td strong {
+        font-size: 1rem;
+    }
+    .ad-table .ad-cell-sub {
+        display: inline;
+        margin-left: 0.4rem;
+    }
+    .ad-table .ad-cell-place {
+        grid-area: place;
+        color: var(--muted);
+        font-size: 0.85rem;
+    }
+    .ad-table .ad-cell-status {
+        display: flex;
+        grid-area: status;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.4rem;
+    }
+    .ad-cell-flags {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 0.25rem;
+    }
+    .ad-table td .ad-cell-flags .ad-badge {
+        margin: 0;
+    }
+    .ad-table .ad-cell-status .ad-phone a {
+        min-width: 38px;
+        min-height: 38px;
+    }
+    .ad-table .ad-cell-att {
+        grid-area: att;
+        justify-self: end;
+        color: var(--muted);
+        font-size: 0.82rem;
+    }
+    .ad-table .ad-cell-att::before {
+        content: "Present ";
+    }
+    .ad-only-mobile {
+        display: inline;
+    }
+}
+@media (max-width: 640px) {
+    .ad-table .ad-cell-att.is-none {
+        visibility: hidden;
+    }
+    /* Title and count on the left, Branches on the right, in one row */
+    .ad-panel-head {
+        flex-wrap: nowrap;
+    }
+    .ad-panel-head > div:first-child {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    .ad-panel-head .ad-sub {
+        font-size: 0.82rem;
+    }
+    .ad-head-actions .ad-btn-ghost {
+        padding: 0.45rem 0.8rem;
+        font-size: 0.88rem;
+    }
+}
+/* Fee cards: name and its badge share one line; the badge never pushes to a new line */
+.ad-fee-head {
+    flex-wrap: nowrap;
+}
+.ad-fee-head .ad-fee-who {
+    flex: 1 1 0;
+}
+.ad-fee-flags {
+    display: grid;
+    flex: none;
+    justify-items: end;
+    gap: 0.25rem;
+}
+.ad-fee-flags .ad-badge {
+    margin: 0;
+}
+.ad-fee-who .ad-fee-part {
+    color: #e3b341;
+}
+.ad-fee-history {
+    padding-top: 0.35rem;
+}
+.ad-fee-history summary {
+    font-size: 0.8rem;
+}
+@media (max-width: 640px) {
+    .ad-table tbody tr {
+        padding: 0.55rem 0.75rem;
+    }
+    .ad-table .ad-cell-status .ad-phone a {
+        min-width: 34px;
+        min-height: 34px;
+    }
+}
+/* Same student already there: ask before saving */
+.ad-duplicate {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.9rem;
+    border: 1px solid rgba(227, 179, 65, 0.6);
+    border-radius: 12px;
+    background: rgba(227, 179, 65, 0.1);
+    font-size: 0.95rem;
+}
+.ad-duplicate strong {
+    color: #e3b341;
+}
+.ad-duplicate-actions {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.2rem;
+}
+.ad-duplicate-actions .ad-btn {
+    min-height: 46px;
+    white-space: normal;
+}

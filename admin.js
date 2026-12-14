@@ -146,9 +146,13 @@ function fillSelect(select, values, { all, blank } = {}) {
     if (blank !== undefined) select.append(new Option(blank, ""));
     values.forEach((v) => select.append(new Option(v, v)));
 }
+let toastTimer = 0;
 function setStatus(target, message, tone = "info") {
     target.textContent = message;
     target.dataset.tone = tone;
+    if (target.id !== "adAppStatus") return;
+    clearTimeout(toastTimer);
+    if (message && tone !== "info") toastTimer = setTimeout(() => { target.textContent = ""; }, tone === "error" ? 10000 : 5000);
 }
 function friendlyError(error) {
     console.error(error);
@@ -193,7 +197,7 @@ function refillLocations() {
     for (const s of students) {
         if (s.location && !LOCATIONS.includes(s.location)) LOCATIONS.push(s.location);
     }
-    const lists = [[locationFilterEl, { all: "All locations" }], [attLocationEl, {}], [feeLocationEl, { all: "All locations" }],
+    const lists = [[locationFilterEl, { all: "All branches" }], [attLocationEl, {}], [feeLocationEl, { all: "All branches" }],
         [beltLocationEl, { all: "All locations" }], [form.elements.location, { blank: "Choose…" }]];
     for (const [select, options] of lists) {
         const value = select.value;
@@ -364,6 +368,7 @@ function showTab(name) {
     tabs.forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
     panels.forEach((p) => { p.hidden = p.dataset.panel !== name; });
     setStatus(appStatus, "");
+    window.scrollTo(0, 0);
     if (name === "students") renderStudents();
     if (name === "attendance") loadAttendanceSheet();
     if (name === "fees") renderFees();
@@ -386,15 +391,85 @@ if (SITE.publicSite === false) {
 // Instructors without belt fee collection do not see the Belt Fees tab.
 if (!SITE.beltFees) document.querySelector('.ad-tab[data-tab="belt"]').hidden = true;
 
+// ---------- layout ----------
+const topbar = document.querySelector(".ad-topbar");
+const setTopbarHeight = () => document.documentElement.style.setProperty("--topbar-h", `${topbar.offsetHeight}px`);
+setTopbarHeight();
+window.addEventListener("resize", setTopbarHeight);
+
+// ---------- sheets and filters ----------
+// Sheets (menu, filters) close with their ✕ / "Show" button or a tap outside.
+document.querySelectorAll("dialog.ad-sheet").forEach((d) => {
+    d.addEventListener("click", (e) => {
+        const r = d.getBoundingClientRect();
+        const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        if ((outside && e.clientX !== 0) || e.target.closest("[data-close]")) d.close();
+    });
+});
+// A Filter button opens a sheet of choices. Each choice that is not the default shows
+// under the search box as a chip; tapping the chip's ✕ removes that filter.
+// fields: [{ el, def, prefix }]
+function setupFilters({ sheet, button, chips, fields, onChange }) {
+    const dialog = $(sheet);
+    const btn = $(button);
+    const chipBox = $(chips);
+    const count = btn.querySelector(".ad-filter-count");
+    function update() {
+        const active = fields.filter((f) => f.el.value !== f.def);
+        count.textContent = String(active.length);
+        count.hidden = !active.length;
+        btn.classList.toggle("is-active", active.length > 0);
+        chipBox.replaceChildren(...active.map((f) => {
+            const text = (f.prefix || "") + (f.el.selectedOptions[0]?.textContent || f.el.value);
+            const chip = el("button", "ad-chip");
+            chip.type = "button";
+            chip.setAttribute("aria-label", `Remove filter: ${text}`);
+            chip.append(el("span", "", text), el("span", "ad-chip-x", "✕"));
+            chip.addEventListener("click", () => { f.el.value = f.def; update(); onChange(); });
+            return chip;
+        }));
+        chipBox.hidden = !active.length;
+    }
+    btn.addEventListener("click", () => dialog.showModal());
+    dialog.querySelector("[data-clear]").addEventListener("click", () => {
+        fields.forEach((f) => { f.el.value = f.def; });
+        update();
+        onChange();
+    });
+    fields.forEach((f) => f.el.addEventListener("change", () => { update(); onChange(); }));
+    update();
+    return update;
+}
+// Search: name, roll no. or phone number.
+function matchesSearch(s, term) {
+    if (!term) return true;
+    const digits = term.replace(/\s/g, "");
+    return String(s.name).toLowerCase().includes(term)
+        || String(s.rollNo || "").toLowerCase() === term
+        || (digits.length >= 3 && [s.phone, s.phone2].some((p) => p && String(p).replace(/\s/g, "").includes(digits)));
+}
+
 // ---------- Students tab ----------
 const searchEl = $("adStudentSearch");
 const locationFilterEl = $("adStudentLocation");
 const statusFilterEl = $("adStudentStatus");
-fillSelect(locationFilterEl, LOCATIONS, { all: "All locations" });
+const studentBeltEl = $("adStudentBelt");
+const feeFilterEl = $("adStudentFee");
+const sortEl = $("adStudentSort");
+fillSelect(locationFilterEl, LOCATIONS, { all: "All branches" });
+fillSelect(studentBeltEl, BELTS, { all: "All belts" });
 
 function phoneCell(s, message = "") {
     const td = el("td", "ad-hide-mobile");
     td.append(s.phone ? phoneLinks(s.phone, { message }) : el("span", "ad-sub", "—"));
+    return td;
+}
+
+// Branch; on phones the roll no. comes first (the roll column is hidden there).
+function placeCell(s) {
+    const td = el("td", "ad-cell-place");
+    if (s.rollNo) td.append(el("span", "ad-only-mobile", `#${s.rollNo} · `));
+    td.append(s.location || "");
     return td;
 }
 
@@ -422,15 +497,22 @@ async function renderStudents() {
     const term = searchEl.value.trim().toLowerCase();
     const place = locationFilterEl.value;
     const status = statusFilterEl.value;
+    const belt = studentBeltEl.value;
+    const feeKind = feeFilterEl.value;
+    const thisMonthFees = feeMaps[feeMaps.length - 1];
+    const dueNow = (s) => !isFree(s) && statusOf(s) !== "discontinued" && owes(s, month) && !monthPaid(thisMonthFees.get(s.id));
     const shown = students.filter((s) =>
         (!place || s.location === place)
         && (status === "all"
             || (status === "active" && s.active !== false)
             || (status === "inactive" && s.active === false)
             || ((status === "regular" || status === "irregular") && statusOf(s) === status))
-        && (!term || String(s.name).toLowerCase().includes(term)
-            || String(s.rollNo || "") === term
-            || [s.phone, s.phone2].some((p) => p && String(p).replace(/\s/g, "").includes(term.replace(/\s/g, "")))));
+        && (!belt || (s.belt || "") === belt)
+        && (!feeKind || (feeKind === "free" ? isFree(s) : feeKind === "paid" ? !isFree(s) : dueNow(s)))
+        && matchesSearch(s, term));
+    // Students are kept in roll-number order; sort by name or branch when asked.
+    if (sortEl.value === "name") shown.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    if (sortEl.value === "branch") shown.sort((a, b) => String(a.location).localeCompare(String(b.location)));
 
     const n = (st) => students.filter((s) => statusOf(s) === st).length;
     $("adStudentCount").textContent = `${n("regular")} regular · ${n("irregular")} irregular · ${n("discontinued")} discontinued`;
@@ -463,24 +545,33 @@ async function renderStudents() {
         }
 
         const { present, total } = attendanceStats(s, records);
-        const attTd = el("td", "ad-cell-att", total ? `${present}/${total}` : "—");
+        const attTd = el("td", `ad-cell-att${total ? "" : " is-none"}`, total ? `${present}/${total}` : "—");
         if (total) attTd.title = `Present ${present} of ${total} classes this month`;
 
-        // Phones only: Regular / Irregular and a WhatsApp button, in place of the fee status.
+        // Phones only: fees due, Irregular / Discontinued (regular needs no label) and WhatsApp.
         const mobileTd = el("td", "ad-show-mobile ad-cell-status");
-        const stLabel = { regular: "Regular", irregular: "Irregular", discontinued: "Discontinued" }[st];
-        mobileTd.append(el("span", `ad-badge ${{ regular: "ad-badge-ok", irregular: "ad-badge-amber" }[st] || "ad-badge-muted"}`, stLabel));
+        const flags = el("span", "ad-cell-flags");
+        if (!paid && !isFree(s) && st !== "discontinued" && due) {
+            flags.append(el("span", `ad-badge ${due > 1 ? "ad-badge-due" : "ad-badge-warn"}`, due > 1 ? `${due} months due` : "Fee due"));
+        }
+        if (st !== "regular") flags.append(el("span", `ad-badge ${st === "irregular" ? "ad-badge-amber" : "ad-badge-muted"}`, st === "irregular" ? "Irregular" : "Discontinued"));
+        mobileTd.append(flags);
         const waMessage = st === "irregular" ? irregularMessage(s, placeRecords.get(s.location) || []) : "";
         if (s.phone) mobileTd.append(phoneLinks(s.phone, { showNumber: false, call: false, message: waMessage }));
 
-        tr.append(el("td", "ad-cell-roll ad-hide-mobile", s.rollNo || "—"), nameTd, el("td", "", s.location), phoneCell(s, waMessage),
+        tr.append(el("td", "ad-cell-roll ad-hide-mobile", s.rollNo || "—"), nameTd, placeCell(s), phoneCell(s, waMessage),
             el("td", "ad-hide-mobile", isFree(s) ? "Free" : rupees(s.monthlyFee)), feeTd, mobileTd, attTd);
         return tr;
     }));
     $("adStudentEmpty").hidden = shown.length > 0;
     $("adStudentEmpty").textContent = students.length ? "No students match these filters." : "No students yet. Choose “+ Add student” to add your first student.";
 }
-[searchEl, locationFilterEl, statusFilterEl].forEach((c) => c.addEventListener("input", renderStudents));
+searchEl.addEventListener("input", renderStudents);
+setupFilters({
+    sheet: "adStudentFilters", button: "adStudentFilterBtn", chips: "adStudentChips", onChange: renderStudents,
+    fields: [{ el: locationFilterEl, def: "" }, { el: statusFilterEl, def: "active" }, { el: studentBeltEl, def: "" },
+        { el: feeFilterEl, def: "" }, { el: sortEl, def: "roll", prefix: "Sort: " }]
+});
 
 // ---------- Student drawer (add / edit / profile) ----------
 const drawer = $("adDrawer");
@@ -588,6 +679,8 @@ function openDrawer() {
 
 $("adAddStudent").addEventListener("click", () => {
     editingId = null;
+    dupAllowed = "";
+    hideDuplicate();
     form.reset();
     form.elements.status.value = "regular";
     form.elements.feeType.value = "paid";
@@ -606,6 +699,8 @@ $("adAddStudent").addEventListener("click", () => {
     $("adProfileSummary").hidden = true;
     $("adStatusActions").hidden = true;
     $("adProfileHistory").hidden = true;
+    $("adProfileCollect").hidden = true;
+    form.hidden = false;
     openDrawer();
     form.elements.name.focus();
 });
@@ -614,6 +709,8 @@ async function openStudent(id) {
     const s = studentById(id);
     if (!s) return;
     editingId = id;
+    dupAllowed = "";
+    hideDuplicate();
     form.reset();
     for (const name of FORM_FIELDS) {
         form.elements[name].value = s[name] ?? "";
@@ -643,6 +740,9 @@ async function openStudent(id) {
     }
     summary.hidden = false;
     renderStatusActions(s);
+    renderDetails(s);
+    form.hidden = true;
+    $("adProfileCollect").hidden = true;
     $("adProfileHistory").hidden = false;
     $("adProfileFees").replaceChildren(el("p", "ad-sub", "Loading…"));
     $("adProfileAttendance").textContent = "Loading…";
@@ -661,6 +761,11 @@ async function openStudent(id) {
                 el("span", "", fee ? `${rupees(fee.amount)} · ${fee.method}${feeBalance(fee) ? ` · balance ${rupees(feeBalance(fee))}` : ""}` : beforeJoining ? "Not joined" : noRecord ? "No record" : "Not paid"));
             return box;
         }));
+        // Collect fee: everything still due over the last 6 months.
+        const window6 = monthsEnding(thisMonth(), DUE_WINDOW);
+        const maps = await Promise.all(window6.map((m) => feesFor(m)));
+        if (editingId !== id) return;
+        renderProfileCollect(s, statusOf(s) === "discontinued" ? [] : duesOf(s, window6, maps));
         const records = await attendanceFor(thisMonth());
         if (editingId !== id) return;
         const { present, total } = attendanceStats(s, records);
@@ -672,6 +777,44 @@ async function openStudent(id) {
         $("adProfileFees").replaceChildren(el("p", "ad-sub", friendlyError(error)));
         $("adProfileAttendance").textContent = "";
     }
+}
+
+// Profile details as plain text; "Edit details" opens the form.
+function renderDetails(s) {
+    const age = ageOf(s);
+    const rows = [
+        ["Batch / timing", s.batch], ["Belt / level", s.belt], ["Parent / guardian", s.parentName],
+        ["Date of birth", s.dateOfBirth && `${dateLabel(s.dateOfBirth)} ${s.dateOfBirth.slice(0, 4)}${age !== null ? ` (${age} yrs)` : ""}`],
+        ["Age", !s.dateOfBirth && s.age], ["School", s.school], ["Second number", s.phone2],
+        ["Joined on", s.joinDate && `${dateLabel(s.joinDate)} ${s.joinDate.slice(0, 4)}`], ["Address", s.address], ["Notes", s.notes]
+    ].filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== false);
+    const dl = $("adProfileDetails");
+    dl.replaceChildren(...rows.flatMap(([k, v]) => [el("dt", "", k), el("dd", "", String(v))]));
+    if (!rows.length) dl.append(el("dd", "ad-sub", "No other details yet."));
+    dl.hidden = false;
+    document.querySelector(".ad-details-head").hidden = false;
+}
+$("adEditDetails").addEventListener("click", () => {
+    $("adProfileDetails").hidden = true;
+    document.querySelector(".ad-details-head").hidden = true;
+    form.hidden = false;
+    form.scrollIntoView({ block: "start", behavior: "smooth" });
+});
+
+// Profile: what is still due, with the same Cash / UPI / Bank buttons as the Fees tab.
+function renderProfileCollect(s, due) {
+    const box = $("adProfileCollect");
+    if (!due.length) {
+        box.hidden = true;
+        return;
+    }
+    const head = el("div", "ad-collect-head");
+    head.append(el("strong", "", `${rupees(owedTotal(due))} due`),
+        el("span", "ad-sub", due.map((d) => `${shortMonth(d.month)}${d.record ? " (balance)" : ""}`).join(", ")));
+    box.replaceChildren(head, payForm(s, due, {
+        onDone: () => { renderStudents(); if (editingId === s.id) openStudent(s.id); }
+    }));
+    box.hidden = false;
 }
 
 // One-tap status changes, and permanent delete for discontinued students.
@@ -737,6 +880,46 @@ async function deleteStudent(id) {
     }
 }
 
+// ---------- duplicate students ----------
+// A student counts as a duplicate when another student has the same name (ignoring
+// capitals and extra spaces), the same WhatsApp number and the same branch.
+const sameName = (name) => String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
+function duplicateOf(data, exceptId) {
+    const digits = phoneDigits(data.phone);
+    if (!digits) return null;
+    return students.find((s) => s.id !== exceptId && s.location === data.location
+        && sameName(s.name) === sameName(data.name) && phoneDigits(s.phone) === digits) || null;
+}
+let dupAllowed = "";
+const dupBox = $("adDuplicate");
+function hideDuplicate() {
+    dupBox.hidden = true;
+    dupBox.replaceChildren();
+}
+function showDuplicate(twin, key) {
+    const st = statusOf(twin);
+    const title = el("strong", "", `${twin.name}${twin.rollNo ? ` (Roll no. ${twin.rollNo})` : ""} is already in ${twin.location} with this WhatsApp number.`);
+    const note = el("p", "", "Is this the same student? "
+        + (st === "discontinued" ? "They are marked discontinued: open them and mark them regular instead of adding them again."
+            : st === "irregular" ? "They are marked irregular." : ""));
+    const actions = el("div", "ad-duplicate-actions");
+    const open = el("button", "ad-btn ad-btn-primary", `Same student: open ${twin.name}`);
+    open.type = "button";
+    open.addEventListener("click", () => { hideDuplicate(); openStudent(twin.id); });
+    const save = el("button", "ad-btn ad-btn-ghost", editingId ? "Different student: save changes" : "Different student: add anyway");
+    save.type = "button";
+    save.addEventListener("click", () => {
+        dupAllowed = key;
+        hideDuplicate();
+        form.requestSubmit();
+    });
+    actions.append(open, save);
+    dupBox.replaceChildren(title, note, actions);
+    dupBox.hidden = false;
+    setStatus(formError, "");
+    dupBox.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const f = form.elements;
@@ -768,6 +951,15 @@ form.addEventListener("submit", async (event) => {
         setStatus(formError, problem, "error");
         return;
     }
+
+    // Same name, same WhatsApp number and same branch as another student: ask first.
+    const twin = duplicateOf(data, editingId);
+    const dupKey = twin ? `${twin.id}|${sameName(data.name)}|${phoneDigits(data.phone)}|${data.location}` : "";
+    if (twin && dupAllowed !== dupKey) {
+        showDuplicate(twin, dupKey);
+        return;
+    }
+    hideDuplicate();
 
     const saveBtn = $("adFormSave");
     saveBtn.disabled = true;
@@ -806,12 +998,15 @@ function attStudents() {
 
 function renderAttendance() {
     const list = attStudents();
-    $("adAttList").replaceChildren(...list.map((s) => {
+    const term = $("adAttSearch").value.trim().toLowerCase();
+    const shownList = list.filter((s) => matchesSearch(s, term));
+    $("adAttList").replaceChildren(...shownList.map((s) => {
         const btn = el("button", "ad-att-item");
         btn.type = "button";
         btn.setAttribute("aria-pressed", String(attPresent.has(s.id)));
         btn.append(el("span", "ad-att-tick", "✓"), el("span", "ad-att-name", s.name));
-        if (s.batch) btn.append(el("small", "", s.batch));
+        const sub = [s.rollNo && `#${s.rollNo}`, s.batch].filter(Boolean).join(" · ");
+        if (sub) btn.append(el("small", "", sub));
         btn.addEventListener("click", () => {
             if (attPresent.has(s.id)) attPresent.delete(s.id);
             else attPresent.add(s.id);
@@ -820,7 +1015,8 @@ function renderAttendance() {
         });
         return btn;
     }));
-    $("adAttEmpty").hidden = list.length > 0;
+    $("adAttEmpty").hidden = shownList.length > 0;
+    $("adAttEmpty").textContent = list.length ? "No student matches the search." : "No regular students at this branch.";
     const present = list.filter((s) => attPresent.has(s.id)).length;
     $("adAttSummary").textContent = `${present} present · ${list.length - present} absent`;
     $("adAttSave").disabled = !list.length;
@@ -846,6 +1042,17 @@ async function loadAttendanceSheet() {
     }
 }
 attDateEl.addEventListener("change", loadAttendanceSheet);
+$("adAttSearch").addEventListener("input", renderAttendance);
+function shiftAttDate(days) {
+    const d = new Date(`${attDateEl.value || todayStr()}T12:00:00`);
+    d.setDate(d.getDate() + days);
+    const next = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    if (next > todayStr()) return;
+    attDateEl.value = next;
+    loadAttendanceSheet();
+}
+$("adAttPrev").addEventListener("click", () => shiftAttDate(-1));
+$("adAttNext").addEventListener("click", () => shiftAttDate(1));
 attLocationEl.addEventListener("change", loadAttendanceSheet);
 $("adAttAll").addEventListener("click", () => { attStudents().forEach((s) => attPresent.add(s.id)); attDirty = true; renderAttendance(); });
 $("adAttNone").addEventListener("click", () => { attStudents().forEach((s) => attPresent.delete(s.id)); attDirty = true; renderAttendance(); });
@@ -882,8 +1089,9 @@ $("adAttSave").addEventListener("click", async () => {
 const feeMonthEl = $("adFeeMonth");
 const feeLocationEl = $("adFeeLocation");
 const feeShowEl = $("adFeeShow");
-fillSelect(feeLocationEl, LOCATIONS, { all: "All locations" });
+fillSelect(feeLocationEl, LOCATIONS, { all: "All branches" });
 feeMonthEl.value = thisMonth();
+const feeSearchEl = $("adFeeSearch");
 
 async function renderFees() {
     const month = feeMonthEl.value || thisMonth();
@@ -913,16 +1121,26 @@ async function renderFees() {
     $("adFeeStats").replaceChildren(
         stat("Paid", `${paidList.length} / ${inMonth.length}`),
         stat("Collected", rupees(collected), "is-ok"),
-        stat("Pending (6 months)", rupees(pending), pending ? "is-warn" : "")
+        stat("Pending (6 mo)", rupees(pending), pending ? "is-warn" : "")
     );
 
     const show = feeShowEl.value;
-    const rows = inMonth.filter((s) => show === "all" || (show === "paid") === monthPaid(fees.get(s.id)));
+    const term = feeSearchEl.value.trim().toLowerCase();
+    const rows = inMonth.filter((s) => (show === "all" || (show === "paid") === monthPaid(fees.get(s.id))) && matchesSearch(s, term));
+    // Not paid first; paid students are grouped at the end.
+    const unpaidRows = rows.filter((s) => !monthPaid(fees.get(s.id)));
+    const paidRows = rows.filter((s) => monthPaid(fees.get(s.id)));
     const weekAgo = daysAgo(7);
     const recentOf = (s) => window6.map((m, i) => feeMaps[i].get(s.id) && { month: m, amount: feeMaps[i].get(s.id).amount, paidOn: feeMaps[i].get(s.id).paidOn })
         .filter((r) => r && r.paidOn >= weekAgo);
-    $("adFeeList").replaceChildren(...rows.map((s) => feeRow(s, fees.get(s.id), month, dueOf(s), recentOf(s))));
+    const card = (s) => feeRow(s, fees.get(s.id), month, dueOf(s), recentOf(s));
+    $("adFeeList").replaceChildren(
+        ...(unpaidRows.length && paidRows.length ? [el("h3", "ad-list-divider", `Not paid · ${unpaidRows.length}`)] : []),
+        ...unpaidRows.map(card),
+        ...(paidRows.length && unpaidRows.length ? [el("h3", "ad-list-divider", `Paid · ${paidRows.length}`)] : []),
+        ...paidRows.map(card));
     $("adFeeEmpty").hidden = rows.length > 0;
+    $("adFeeEmpty").textContent = inMonth.length ? "No student matches." : "No students to show.";
 }
 
 // WhatsApp messages on the Monthly Fees page.
@@ -1013,17 +1231,17 @@ function splitPayment(value, dues) {
 function feeRow(s, fee, month, due, recent = []) {
     const paidInFull = monthPaid(fee);
     const row = el("div", `ad-fee-row ${paidInFull ? "is-paid" : fee ? "is-partial" : ""}`);
+    const head = el("div", "ad-fee-head");
     const who = el("div", "ad-fee-who");
-    const details = el("small", "", `${s.location} · ${rupees(s.monthlyFee)}/month`);
-    who.append(el("strong", "", s.name), details);
-    if (s.phone) {
-        who.append(phoneLinks(s.phone, { message: feeMessage(s, fee, month, due, recent) }));
-    } else {
-        details.append(" · no phone");
-    }
-    const action = el("div", "ad-fee-action");
+    who.append(el("strong", "", s.name),
+        el("small", "", [s.rollNo && `#${s.rollNo}`, s.location, `${rupees(s.monthlyFee)}/month`, !s.phone && "no phone"].filter(Boolean).join(" · ")));
+    head.append(who);
+    const bar = el("div", "ad-fee-bar");
+    const contact = el("div", "ad-fee-contact");
+    if (s.phone) contact.append(phoneLinks(s.phone, { showNumber: false, message: feeMessage(s, fee, month, due, recent) }));
+    bar.append(contact);
     const dueBadge = () => {
-        const b = el("span", "ad-badge ad-badge-due ad-fee-flag", `${due.length} ${due.length === 1 ? "month" : "months"} due · ${rupees(owedTotal(due))}`);
+        const b = el("span", "ad-badge ad-badge-due", `${due.length} ${due.length === 1 ? "month" : "months"} due · ${rupees(owedTotal(due))}`);
         b.title = `Not paid: ${due.map((d) => shortMonth(d.month)).join(", ")}`;
         return b;
     };
@@ -1045,50 +1263,79 @@ function feeRow(s, fee, month, due, recent = []) {
         });
         return undo;
     };
+    // "Collect ₹X" opens the amount and the Cash / UPI / Bank buttons.
+    let pay = null;
+    const collectButton = (dues) => {
+        const b = el("button", "ad-btn ad-btn-primary ad-collect", `Collect ${rupees(owedTotal(dues))}`);
+        b.type = "button";
+        b.setAttribute("aria-expanded", "false");
+        pay = payForm(s, dues);
+        pay.hidden = true;
+        b.addEventListener("click", () => {
+            pay.hidden = !pay.hidden;
+            b.setAttribute("aria-expanded", String(!pay.hidden));
+            b.textContent = pay.hidden ? `Collect ${rupees(owedTotal(dues))}` : "Close";
+            b.classList.toggle("ad-btn-primary", pay.hidden);
+            b.classList.toggle("ad-btn-ghost", !pay.hidden);
+        });
+        return b;
+    };
 
     if (paidInFull) {
-        action.append(el("span", "ad-badge ad-badge-ok", `Paid ${rupees(fee.amount)} · ${fee.method} · ${dateLabel(fee.paidOn)}`), undoButton());
+        head.append(el("span", "ad-badge ad-badge-ok", `Paid ${rupees(fee.amount)}`));
+        bar.append(el("span", "ad-sub ad-fee-when", `${fee.method} · ${dateLabel(fee.paidOn)}`), undoButton());
         // Paid this month but older months still due: show them and let them be paid here.
         if (due.length) {
-            row.classList.add("has-flag", "has-flag-wide");
-            action.append(dueBadge(), ...payForm(s, due));
+            head.append(dueBadge());
+            bar.append(collectButton(due));
         }
     } else {
         if (!due.length) due = [{ month, owed: fee ? feeBalance(fee) : Number(s.monthlyFee || 0), record: fee || null }];
-        row.classList.add("has-flag");
-        let flag;
-        if (due.length > 1) {
-            row.classList.add("has-flag-wide");
-            flag = dueBadge();
-        } else if (fee) {
-            row.classList.add("has-flag-wide");
-            flag = el("span", "ad-badge ad-badge-amber ad-fee-flag", `Part paid · balance ${rupees(feeBalance(fee))}`);
-        } else {
-            flag = el("span", "ad-badge ad-badge-warn ad-fee-flag", "Not paid");
+        if (due.length > 1) head.append(dueBadge());
+        else if (fee) head.append(el("span", "ad-badge ad-badge-amber", `Balance ${rupees(feeBalance(fee))}`));
+        else head.append(el("span", "ad-badge ad-badge-warn", "Not paid"));
+        if (fee) {
+            who.append(el("small", "ad-fee-part", `Paid ${rupees(fee.amount)} of ${rupees(fee.due)} · ${fee.method} · ${dateLabel(fee.paidOn)}`));
+            bar.append(undoButton());
         }
-        action.append(flag);
-        if (fee) action.append(el("span", "ad-badge ad-badge-muted", `Paid ${rupees(fee.amount)} of ${rupees(fee.due)}`), undoButton());
-        action.append(...payForm(s, due));
+        bar.append(collectButton(due));
     }
-    row.append(who, action, feeHistory(s, month));
+    // Status badges stack in the card's top-right corner.
+    const flags = el("div", "ad-fee-flags");
+    flags.append(...head.querySelectorAll(":scope > .ad-badge"));
+    head.append(flags);
+    row.append(head, bar);
+    if (pay) row.append(pay);
+    row.append(feeHistory(s, month));
     return row;
 }
 
-// Amount, method and "Mark paid". The amount starts at the total due.
-function payForm(s, due) {
+// Amount, then Cash / UPI / Bank: tapping how they paid saves it. The amount starts at the total due.
+function payForm(s, due, { onDone = renderFees } = {}) {
     const fee = Number(s.monthlyFee || 0);
     const amount = el("input", "ad-input ad-input-amount");
     amount.type = "number";
     amount.min = "0";
     amount.step = "1";
     amount.value = String(owedTotal(due) || "");
+    amount.inputMode = "numeric";
     amount.setAttribute("aria-label", `Amount paid by ${s.name}`);
-    const method = el("select", "ad-input ad-input-method");
-    method.setAttribute("aria-label", "Payment method");
-    PAY_METHODS.forEach((m) => method.append(new Option(m, m)));
-    const pay = el("button", "ad-btn ad-btn-primary ad-btn-small", "Mark paid");
-    pay.type = "button";
-    pay.addEventListener("click", async () => {
+    const box = el("div", "ad-pay");
+    const amountLabel = el("label", "ad-pay-amount");
+    amountLabel.append(el("span", "", "Amount ₹"), amount);
+    const methods = el("div", "ad-pay-methods");
+    const buttons = PAY_METHODS.map((m) => {
+        const b = el("button", "ad-btn ad-pay-method", m);
+        b.type = "button";
+        b.addEventListener("click", () => save(m));
+        return b;
+    });
+    methods.append(...buttons);
+    box.append(amountLabel, el("span", "ad-sub ad-pay-hint", "Tap how they paid to save:"), methods);
+    const method = { value: "" };
+    const pay = { set disabled(v) { buttons.forEach((b) => { b.disabled = v; }); } };
+    async function save(chosen) {
+        method.value = chosen;
         const value = Number(amount.value);
         if (amount.value === "" || !Number.isInteger(value) || value < 0) {
             setStatus(appStatus, "Enter the amount as a whole number of rupees.", "error");
@@ -1134,13 +1381,13 @@ function payForm(s, due) {
                 + (paidMonths.length ? `fees marked paid for ${joinList(paidMonths, "and")}.` : "")
                 + (partMonth ? ` ${shortMonth(partMonth.month)} part paid, balance ${rupees(partMonth.due - partMonth.amount)}.` : "")
                 + (rest.length ? ` Still due: ${joinList(rest, "and")}.` : ""), "ok");
-            renderFees();
+            onDone();
         } catch (error) {
             setStatus(appStatus, friendlyError(error), "error");
             pay.disabled = false;
         }
-    });
-    return [amount, method, pay];
+    }
+    return box;
 }
 
 // Drop-down at the end of each fee row: attendance and fees for the last 3 months,
@@ -1221,7 +1468,20 @@ function feeHistory(s, month) {
     });
     return box;
 }
-[feeMonthEl, feeLocationEl, feeShowEl].forEach((c) => c.addEventListener("change", renderFees));
+feeMonthEl.addEventListener("change", renderFees);
+feeSearchEl.addEventListener("input", renderFees);
+setupFilters({
+    sheet: "adFeeFilters", button: "adFeeFilterBtn", chips: "adFeeChips", onChange: renderFees,
+    fields: [{ el: feeLocationEl, def: "" }, { el: feeShowEl, def: "all" }]
+});
+function shiftFeeMonth(step) {
+    const [y, m] = (feeMonthEl.value || thisMonth()).split("-").map(Number);
+    const d = new Date(y, m - 1 + step, 1);
+    feeMonthEl.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    renderFees();
+}
+$("adFeePrev").addEventListener("click", () => shiftFeeMonth(-1));
+$("adFeeNext").addEventListener("click", () => shiftFeeMonth(1));
 
 // ---------- Belt Fees tab ----------
 // Fee to move up one belt at a belt function. White belt students also buy the karate dress.
@@ -1719,3 +1979,10 @@ onAuthStateChanged(auth, async (user) => {
 window.addEventListener("beforeunload", (e) => {
     if (attDirty) e.preventDefault();
 });
+// Menu (☰): WhatsApp app and sign out.
+const menu = $("adMenu");
+$("adMenuBtn").addEventListener("click", () => {
+    $("adMenuAcademy").textContent = $("adUserEmail").textContent;
+    menu.showModal();
+});
+
