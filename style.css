@@ -1203,3 +1203,10 @@ footer {
         margin-top: 4rem;
     }
 }
+.footer-bottom a {
+    color: var(--text-secondary);
+    text-decoration: underline;
+}
+.footer-bottom a:hover {
+    color: var(--color-yellow);
+}
