@@ -10,7 +10,7 @@
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import {
-    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp, writeBatch, orderBy, limit
+    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, writeBatch, orderBy, limit
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { firebaseConfig, SITE } from "./firebase-config.js";
 
@@ -1532,11 +1532,56 @@ async function beltFeesFor(event) {
     return map;
 }
 
+// Students not going to a belt function: beltSkips/{date of the function} = { event, students: [ids], updatedAt }.
+// It is kept for that one function only; the student's own record does not change.
+const beltSkipCache = new Map();    // event date -> Set(studentId)
+async function beltSkipsFor(event) {
+    if (beltSkipCache.has(event)) return beltSkipCache.get(event);
+    try {
+        const snap = await getDoc(doc(db, "beltSkips", event));
+        const skips = new Set(snap.exists() ? snap.data().students || [] : []);
+        beltSkipCache.set(event, skips);
+        return skips;
+    } catch (error) {
+        // Rules without beltSkips are still published: the tab works, with nobody removed.
+        if (error?.code === "permission-denied") return new Set();
+        throw error;
+    }
+}
+
+function beltSkipButton(s, event, skip) {
+    const btn = el("button", "ad-btn ad-btn-ghost ad-btn-small", skip ? "Not going" : "Add back");
+    btn.type = "button";
+    btn.setAttribute("aria-label", skip ? `${s.name} is not going to this belt function` : `Add ${s.name} back to this belt function`);
+    btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+            await setDoc(doc(db, "beltSkips", event), {
+                event, students: skip ? arrayUnion(s.id) : arrayRemove(s.id), updatedAt: serverTimestamp()
+            }, { merge: true });
+            const skips = await beltSkipsFor(event);
+            if (skip) skips.add(s.id);
+            else skips.delete(s.id);
+            setStatus(appStatus, skip
+                ? `${s.name} removed from this belt function. To undo, choose “Not going” in the list filter.`
+                : `${s.name} is back in this belt function.`, "ok");
+            renderBeltFees();
+        } catch (error) {
+            setStatus(appStatus, error?.code === "permission-denied"
+                ? "Could not save. Publish the latest firestore.rules in Firebase Console, then try again."
+                : friendlyError(error), "error");
+            btn.disabled = false;
+        }
+    });
+    return btn;
+}
+
 async function renderBeltFees() {
     const event = beltEventEl.value || DEFAULT_BELT_EVENT;
     let paid;
+    let skips;
     try {
-        paid = await beltFeesFor(event);
+        [paid, skips] = await Promise.all([beltFeesFor(event), beltSkipsFor(event)]);
     } catch (error) {
         setStatus(appStatus, friendlyError(error), "error");
         return;
@@ -1544,9 +1589,13 @@ async function renderBeltFees() {
     const place = beltLocationEl.value;
     const beltFilter = beltFilterEl.value;
     // Regular students who can move up a belt, plus anyone who already paid.
-    const list = students.filter((s) => ((statusOf(s) === "regular" && beltDue(s)) || paid.has(s.id))
+    const everyone = students.filter((s) => ((statusOf(s) === "regular" && beltDue(s)) || paid.has(s.id))
         && (!place || s.location === place)
         && (!beltFilter || (paid.get(s.id)?.fromBelt || currentBelt(s)) === beltFilter));
+    // Students marked "Not going" are left out of the list, the totals and the messages.
+    const notGoing = (s) => skips.has(s.id) && !paid.has(s.id);
+    const list = everyone.filter((s) => !notGoing(s));
+    const skipped = everyone.filter(notGoing);
     const paidList = list.filter((s) => beltFullyPaid(paid.get(s.id)));
     const partList = list.filter((s) => beltBalance(paid.get(s.id)) > 0);
     const collected = list.filter((s) => paid.has(s.id)).reduce((sum, s) => sum + Number(paid.get(s.id).amount || 0), 0);
@@ -1564,10 +1613,12 @@ async function renderBeltFees() {
     );
     const show = beltShowEl.value;
     // "Not paid" includes part-paid students who still have a balance.
-    const rows = list.filter((s) => show === "all" || (show === "paid") === beltFullyPaid(paid.get(s.id)));
-    $("adBeltList").replaceChildren(...rows.map((s) => beltRow(s, paid.get(s.id), event)));
+    const rows = show === "skipped" ? skipped
+        : list.filter((s) => show === "all" || (show === "paid") === beltFullyPaid(paid.get(s.id)));
+    beltShowEl.querySelector('option[value="skipped"]').textContent = `Not going (${skipped.length})`;
+    $("adBeltList").replaceChildren(...rows.map((s) => (show === "skipped" ? beltSkippedRow(s, event) : beltRow(s, paid.get(s.id), event))));
     $("adBeltEmpty").hidden = rows.length > 0;
-    renderBeltGroupMessages(event, paid, place);
+    renderBeltGroupMessages(event, paid, place, skips);
 }
 
 // One message per location listing the regular students who still need to pay,
@@ -1604,14 +1655,15 @@ function waShareHref(message) {
     return `intent://send?text=${encodeURIComponent(message)}#Intent;scheme=whatsapp;package=${WA_PACKAGES[waApp()]};S.browser_fallback_url=${encodeURIComponent(web)};end`;
 }
 
-function renderBeltGroupMessages(event, paid, place) {
+function renderBeltGroupMessages(event, paid, place, skips) {
     const box = $("adBeltGroup");
     const places = place ? [place] : LOCATIONS.filter((l) => students.some((s) => s.location === l));
     const cards = places.map((location) => {
-        const pending = students.filter((s) => s.location === location && statusOf(s) === "regular" && beltDue(s) && !beltFullyPaid(paid.get(s.id)));
+        const pending = students.filter((s) => s.location === location && statusOf(s) === "regular" && beltDue(s)
+            && !beltFullyPaid(paid.get(s.id)) && (paid.has(s.id) || !skips.has(s.id)));
         const card = el("div", "ad-group-msg");
         card.append(el("strong", "", location),
-            el("span", "ad-sub", pending.length ? `${pending.length} still to pay` : "Everyone has paid"));
+            el("span", "ad-sub", pending.length ? `${pending.length} still to pay` : "No one left to pay"));
         if (!pending.length) return card;
         const message = beltGroupMessage(location, pending, event, paid);
         const wa = el("a", "ad-btn ad-btn-primary ad-btn-small", "Send list on WhatsApp");
@@ -1788,8 +1840,19 @@ function beltRow(s, record, event) {
                 pay.disabled = false;
             }
         });
-        action.append(amount, method, pay);
+        action.append(amount, method, pay, beltSkipButton(s, event, true));
     }
+    row.append(who, action);
+    return row;
+}
+// A student removed from this function, with a button to add them back.
+function beltSkippedRow(s, event) {
+    const row = el("div", "ad-fee-row is-skipped");
+    const who = el("div", "ad-fee-who");
+    const due = beltDue(s);
+    who.append(el("strong", "", s.name), el("small", "", `${s.location} · ${due.from} → ${due.to}`));
+    const action = el("div", "ad-fee-action");
+    action.append(el("span", "ad-badge", "Not going"), beltSkipButton(s, event, false));
     row.append(who, action);
     return row;
 }

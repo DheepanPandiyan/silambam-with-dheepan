@@ -1616,3 +1616,8 @@ button.ad-menu-item:focus-visible {
     min-height: 46px;
     white-space: normal;
 }
+
+/* Belt Fees: students not going to this function */
+.ad-fee-row.is-skipped {
+    border-left-color: var(--muted);
+}
