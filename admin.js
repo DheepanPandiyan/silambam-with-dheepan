@@ -10,8 +10,10 @@
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import {
-    getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, writeBatch, orderBy, limit
+    doc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, orderBy, limit,
+    setDoc as sendSet, deleteDoc as sendDelete, writeBatch as newBatch
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import * as offline from "./offline.js";
 import { firebaseConfig, SITE } from "./firebase-config.js";
 
 // Class locations: the site's own list, plus any added by an admin (saved on students).
@@ -27,7 +29,18 @@ const FORM_FIELDS = ["name", "rollNo", "location", "batch", "phone", "phone2", "
 const $ = (id) => document.getElementById(id);
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+const db = offline.openDatabase(app);
+
+// Changes to students and fees are refused without internet, instead of waiting unseen.
+// Attendance has its own way (writeClass), because it can be sent later.
+const setDoc = async (...a) => { offline.needInternet(); return sendSet(...a); };
+const deleteDoc = async (...a) => { offline.needInternet(); return sendDelete(...a); };
+function writeBatch() {
+    const batch = newBatch(db);
+    const send = batch.commit.bind(batch);
+    batch.commit = async () => { offline.needInternet(); return send(); };
+    return batch;
+}
 
 // ---------- small helpers ----------
 const pad = (n) => String(n).padStart(2, "0");
@@ -159,6 +172,8 @@ function friendlyError(error) {
     if (error?.code === "permission-denied") {
         return "Permission denied. Check that firestore.rules is published in Firebase and this account is in the admins collection.";
     }
+    if (error?.code === "app/offline") return "This needs internet, so nothing was changed. Without internet you can only mark attendance.";
+    if (error?.code === "app/not-here") return "This is not saved on this phone. Connect to the internet to see it.";
     if (error?.code === "unavailable") return "No connection to the database. Check your internet and try again.";
     return "Something went wrong. Please try again.";
 }
@@ -185,7 +200,7 @@ function ageOf(s) {
 }
 
 async function loadStudents() {
-    const snap = await getDocs(collection(db, "students"));
+    const snap = await offline.readList("students", collection(db, "students"));
     const roll = (s) => (/^\d+$/.test(s.rollNo || "") ? Number(s.rollNo) : Infinity);
     students = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
         .sort((a, b) => roll(a) - roll(b) || String(a.name).localeCompare(String(b.name)));
@@ -209,7 +224,7 @@ function refillLocations() {
 
 async function feesFor(month, { refresh = false } = {}) {
     if (!refresh && feeCache.has(month)) return feeCache.get(month);
-    const snap = await getDocs(query(collection(db, "fees"), where("month", "==", month)));
+    const snap = await offline.readList(`fees ${month}`, query(collection(db, "fees"), where("month", "==", month)));
     const map = new Map(snap.docs.map((d) => [d.data().studentId, d.data()]));
     feeCache.set(month, map);
     return map;
@@ -217,7 +232,7 @@ async function feesFor(month, { refresh = false } = {}) {
 
 async function attendanceFor(month, { refresh = false } = {}) {
     if (!refresh && attendanceCache.has(month)) return attendanceCache.get(month);
-    const snap = await getDocs(query(collection(db, "attendance"),
+    const snap = await offline.readList(`classes ${month}`, query(collection(db, "attendance"),
         where("date", ">=", `${month}-01`), where("date", "<=", `${month}-31`)));
     const list = snap.docs.map((d) => d.data());
     attendanceCache.set(month, list);
@@ -228,7 +243,7 @@ async function attendanceFor(month, { refresh = false } = {}) {
 const locationAttendanceCache = new Map(); // location -> [attendance docs]
 async function attendanceAt(location) {
     if (locationAttendanceCache.has(location)) return locationAttendanceCache.get(location);
-    const snap = await getDocs(query(collection(db, "attendance"), where("location", "==", location)));
+    const snap = await offline.readList(`classes at ${location}`, query(collection(db, "attendance"), where("location", "==", location)));
     const list = snap.docs.map((d) => d.data());
     locationAttendanceCache.set(location, list);
     return list;
@@ -276,6 +291,8 @@ async function autoMarkIrregular() {
 }
 // Returns true when any student was changed.
 async function runAutoIrregular() {
+    // Never judge who missed classes from records that may be old or not all sent yet.
+    if (offline.isOffline() || offline.showsSaved() || offline.waitingCount()) return false;
     try {
         return await autoMarkIrregular();
     } catch (error) {
@@ -327,7 +344,7 @@ const joinedBy = (s, month) => !s.joinDate || String(s.joinDate).slice(0, 7) <= 
 let feeStartMonth = null;
 async function loadFeeStart() {
     if (feeStartMonth) return feeStartMonth;
-    const snap = await getDocs(query(collection(db, "fees"), orderBy("month"), limit(1)));
+    const snap = await offline.readList("first fee", query(collection(db, "fees"), orderBy("month"), limit(1)));
     feeStartMonth = snap.empty ? thisMonth() : snap.docs[0].data().month;
     return feeStartMonth;
 }
@@ -749,7 +766,7 @@ async function openStudent(id) {
     openDrawer();
 
     try {
-        const snap = await getDocs(query(collection(db, "fees"), where("studentId", "==", id)));
+        const snap = await offline.readList(`fees of ${id}`, query(collection(db, "fees"), where("studentId", "==", id)));
         const byMonth = new Map(snap.docs.map((d) => [d.data().month, d.data()]));
         if (editingId !== id) return;
         $("adProfileFees").replaceChildren(...lastMonths(6).map((m) => {
@@ -860,8 +877,8 @@ async function deleteStudent(id) {
     if (!confirm(`Permanently delete ${s.name} and their fee records? This cannot be undone.`)) return;
     try {
         const [fees, beltFees] = await Promise.all([
-            getDocs(query(collection(db, "fees"), where("studentId", "==", id))),
-            getDocs(query(collection(db, "beltFees"), where("studentId", "==", id)))
+            offline.readList(`fees of ${id}`, query(collection(db, "fees"), where("studentId", "==", id))),
+            offline.readList(`belt fees of ${id}`, query(collection(db, "beltFees"), where("studentId", "==", id)))
         ]);
         const batch = writeBatch(db);
         fees.docs.forEach((d) => batch.delete(d.ref));
@@ -987,6 +1004,7 @@ fillSelect(attLocationEl, LOCATIONS);
 attDateEl.value = todayStr();
 attDateEl.max = todayStr();
 let attPresent = new Set();
+let attBefore = new Set(); // as it was when the class was opened: only the differences are saved
 let attDirty = false;
 let attLoadToken = 0;
 
@@ -1028,13 +1046,20 @@ async function loadAttendanceSheet() {
     const token = ++attLoadToken;
     attDirty = false;
     attPresent = new Set();
+    attBefore = new Set();
     $("adAttSaved").textContent = "Loading…";
     renderAttendance();
     try {
-        const snap = await getDoc(doc(db, "attendance", `${attDateEl.value}_${attLocationEl.value}`));
+        const id = `${attDateEl.value}_${attLocationEl.value}`;
+        const { snap, known } = await offline.readClass(doc(db, "attendance", id));
         if (token !== attLoadToken) return;
-        attPresent = new Set(snap.exists() && Array.isArray(snap.data().present) ? snap.data().present : []);
-        $("adAttSaved").textContent = snap.exists() ? "Saved earlier – you can change it" : "Not taken yet for this class";
+        const present = snap?.exists() && Array.isArray(snap.data().present) ? snap.data().present : [];
+        attBefore = new Set(present);
+        // Taps made while it was loading are kept on top of what was saved.
+        attPresent = attDirty ? new Set([...present, ...attPresent]) : new Set(present);
+        $("adAttSaved").textContent = offline.waiting()[id] ? "Saved on this phone, not sent yet"
+            : !known ? "No internet: cannot check if this class was already marked"
+                : snap.exists() ? "Saved earlier – you can change it" : "Not taken yet for this class";
         renderAttendance();
     } catch (error) {
         $("adAttSaved").textContent = "";
@@ -1057,6 +1082,16 @@ attLocationEl.addEventListener("change", loadAttendanceSheet);
 $("adAttAll").addEventListener("click", () => { attStudents().forEach((s) => attPresent.add(s.id)); attDirty = true; renderAttendance(); });
 $("adAttNone").addEventListener("click", () => { attStudents().forEach((s) => attPresent.delete(s.id)); attDirty = true; renderAttendance(); });
 
+// Adds and removes only the marks that changed, so two phones marking the same class do not
+// wipe out each other's marks.
+function writeClass({ date, location, added, removed }) {
+    const batch = newBatch(db);
+    const r = doc(db, "attendance", `${date}_${location}`);
+    batch.set(r, { date, location, present: arrayUnion(...added), updatedAt: serverTimestamp() }, { merge: true });
+    if (removed.length) batch.update(r, { present: arrayRemove(...removed), updatedAt: serverTimestamp() });
+    return batch.commit();
+}
+
 $("adAttSave").addEventListener("click", async () => {
     const date = attDateEl.value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > todayStr()) {
@@ -1064,17 +1099,25 @@ $("adAttSave").addEventListener("click", async () => {
         return;
     }
     const location = attLocationEl.value;
-    // Keep earlier marks for students who are not listed now (e.g. marked irregular since).
-    const known = new Set(students.map((s) => s.id));
+    // Marks for students who are not listed now (e.g. marked irregular since) stay as they are.
+    const entry = { date, location,
+        added: [...attPresent].filter((id) => !attBefore.has(id)),
+        removed: [...attBefore].filter((id) => !attPresent.has(id)) };
     const btn = $("adAttSave");
     btn.disabled = true;
     try {
-        await setDoc(doc(db, "attendance", `${date}_${location}`), {
-            date, location, present: [...attPresent].filter((id) => known.has(id)), updatedAt: serverTimestamp()
-        });
+        const result = await offline.saveClass(`${date}_${location}`, entry, writeClass);
+        attBefore = new Set(attPresent);
         attendanceCache.delete(date.slice(0, 7));
         locationAttendanceCache.clear();
         attDirty = false;
+        if (result === "waiting") {
+            $("adAttSaved").textContent = "Saved on this phone, not sent yet";
+            setStatus(appStatus, offline.canKeep()
+                ? "Saved on this phone. Open this page when you have internet to send it."
+                : "Not sent yet, and this browser cannot keep it. Leave this page open until the internet is back.", offline.canKeep() ? "ok" : "error");
+            return;
+        }
         $("adAttSaved").textContent = `Saved ✓ ${dateLabel(date)} · ${location}`;
         setStatus(appStatus, "Attendance saved.", "ok");
         if (await runAutoIrregular()) renderAttendance();
@@ -1397,7 +1440,7 @@ const historyCache = new Map();           // studentId -> Map(month -> fee doc)
 
 async function studentFeeHistory(id) {
     if (historyCache.has(id)) return historyCache.get(id);
-    const snap = await getDocs(query(collection(db, "fees"), where("studentId", "==", id)));
+    const snap = await offline.readList(`fees of ${id}`, query(collection(db, "fees"), where("studentId", "==", id)));
     const map = new Map(snap.docs.map((d) => [d.data().month, d.data()]));
     historyCache.set(id, map);
     return map;
@@ -1526,7 +1569,7 @@ const beltFullyPaid = (record) => Boolean(record) && beltBalance(record) === 0;
 
 async function beltFeesFor(event) {
     if (beltCache.has(event)) return beltCache.get(event);
-    const snap = await getDocs(query(collection(db, "beltFees"), where("event", "==", event)));
+    const snap = await offline.readList(`belt fees ${event}`, query(collection(db, "beltFees"), where("event", "==", event)));
     const map = new Map(snap.docs.map((d) => [d.data().studentId, d.data()]));
     beltCache.set(event, map);
     return map;
@@ -1538,7 +1581,7 @@ const beltSkipCache = new Map();    // event date -> Set(studentId)
 async function beltSkipsFor(event) {
     if (beltSkipCache.has(event)) return beltSkipCache.get(event);
     try {
-        const snap = await getDoc(doc(db, "beltSkips", event));
+        const snap = await offline.readOne(`belt skips ${event}`, doc(db, "beltSkips", event));
         const skips = new Set(snap.exists() ? snap.data().students || [] : []);
         beltSkipCache.set(event, skips);
         return skips;
@@ -1967,7 +2010,15 @@ loginForm.addEventListener("submit", async (event) => {
     }
 });
 
-$("adSignOut").addEventListener("click", () => signOut(auth));
+// Reload after signing out so no student records stay on the page.
+$("adSignOut").addEventListener("click", async () => {
+    const n = offline.waitingCount();
+    if (n && !confirm(`${n} ${n === 1 ? "class is" : "classes are"} not sent yet. Signing out deletes ${n === 1 ? "it" : "them"} from this phone. Sign out anyway?`)) return;
+    leaving = true;
+    await signOut(auth);
+    await offline.clearPhone().catch((error) => console.error(error)); // e.g. the page is open in another tab
+    location.reload();
+});
 
 const waAppEl = $("adWaApp");
 if (IS_ANDROID) {
@@ -1991,6 +2042,97 @@ $("adCopyUid").addEventListener("click", async () => {
     }
 });
 
+// ---------- without internet ----------
+let adminRef = null; // the signed-in admin's admins/{uid} record
+let leaving = false; // signing out: show no more student records
+const classLabel = ({ date, location }) => `${dateLabel(date)} · ${location}`;
+
+function renderOffline() {
+    const bar = $("adOffline");
+    const all = Object.entries(offline.waiting());
+    const failed = all.find(([, e]) => e.failed);
+    const n = all.length;
+    const saved = offline.isOffline() || offline.showsSaved();
+    bar.hidden = !(saved || n);
+    if (bar.hidden) return;
+    bar.dataset.tone = failed ? "over" : "";
+    const at = offline.keptAt();
+    const lines = [];
+    if (failed) {
+        lines.push(`Attendance for ${classLabel(failed[1])} was not accepted. Open that class and mark it again.`);
+    } else if (n) {
+        lines.push(`${n} ${n === 1 ? "class is" : "classes are"} saved on this phone, not sent yet.`);
+    }
+    if (saved) {
+        lines.push(`${offline.isOffline() ? "No internet." : "These records may be old."} Showing records saved on this phone`
+            + `${at ? ` on ${new Date(at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : ""}. You can mark attendance.`);
+    }
+    $("adOfflineText").textContent = lines.join(" ");
+    $("adOfflineBtn").textContent = failed ? "Open that class" : "Try again";
+}
+
+$("adOfflineBtn").addEventListener("click", async () => {
+    const failed = Object.entries(offline.waiting()).find(([, e]) => e.failed);
+    if (!failed) return reconnect({ asked: true });
+    if (attDirty && !confirm("You have attendance that is not saved. Discard it?")) return;
+    attDirty = false;
+    attDateEl.value = failed[1].date;
+    if (LOCATIONS.includes(failed[1].location)) attLocationEl.value = failed[1].location;
+    offline.forget(failed[0]);
+    showTab("attendance");
+});
+
+// The internet is back: send what is waiting, then load everything fresh.
+let reconnecting = false;
+async function reconnect({ asked = false } = {}) {
+    if (reconnecting || !adminRef || leaving) return;
+    if (!offline.isOffline() && !offline.showsSaved() && !offline.waitingCount()) return;
+    reconnecting = true;
+    $("adOfflineBtn").disabled = true;
+    try {
+        if (!await offline.backOnline(adminRef)) {
+            if (asked) setStatus(appStatus, "Still no internet. Nothing is lost.", "error");
+            return;
+        }
+        const sent = await offline.sendWaiting((id) => doc(db, "attendance", id), writeClass);
+        feeCache.clear();
+        attendanceCache.clear();
+        locationAttendanceCache.clear();
+        historyCache.clear();
+        beltCache.clear();
+        beltSkipCache.clear();
+        await loadStudents();
+        // Leave a class that is being marked alone.
+        const tab = tabs.find((t) => t.getAttribute("aria-selected") === "true")?.dataset.tab;
+        if (!attDirty && tab) {
+            const y = window.scrollY;
+            showTab(tab);
+            window.scrollTo(0, y);
+        }
+        if (sent) setStatus(appStatus, `Internet is back. ${sent} ${sent === 1 ? "class" : "classes"} sent.`, "ok");
+        if (await runAutoIrregular()) renderStudents();
+        keepForOffline();
+    } catch (error) {
+        console.error(error); // the connection dropped again: what is waiting stays waiting
+    } finally {
+        reconnecting = false;
+        $("adOfflineBtn").disabled = false;
+        renderOffline();
+    }
+}
+window.addEventListener("online", () => reconnect());
+window.addEventListener("offline", () => { if (adminRef) renderOffline(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reconnect(); });
+setInterval(() => { if (document.visibilityState === "visible" && navigator.onLine) reconnect(); }, 30000);
+
+// Load what a class needs, so it is on the phone before the internet goes.
+function keepForOffline() {
+    Promise.all([feesFor(thisMonth()), attendanceFor(thisMonth())]).catch(() => {});
+}
+if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("admin-sw.js", { scope: "admin.html" }).catch((error) => console.warn("Offline use is off:", error));
+}
+
 function showGate({ signedIn, notAdmin, message }) {
     appEl.hidden = true;
     gateEl.hidden = false;
@@ -2008,12 +2150,14 @@ onAuthStateChanged(auth, async (user) => {
         showGate({ signedIn: false });
         return;
     }
+    if (leaving) return;
     showGate({ signedIn: true });
     $("adUid").textContent = user.uid;
 
     let isAdmin = false;
     try {
-        isAdmin = (await getDoc(doc(db, "admins", user.uid))).exists();
+        await offline.startOffline(user.uid, renderOffline);
+        isAdmin = (await offline.readOne("admin", doc(db, "admins", user.uid))).exists();
     } catch (error) {
         if (error?.code !== "permission-denied") {
             showGate({ signedIn: true, message: friendlyError(error) });
@@ -2025,6 +2169,7 @@ onAuthStateChanged(auth, async (user) => {
         return;
     }
 
+    adminRef = doc(db, "admins", user.uid);
     try {
         await loadStudents();
         await loadFeeStart();
@@ -2035,6 +2180,10 @@ onAuthStateChanged(auth, async (user) => {
     gateEl.hidden = true;
     appEl.hidden = false;
     showTab("students");
+    renderOffline();
+    if (offline.isOffline() || offline.showsSaved()) return;
+    if (offline.waitingCount()) await reconnect();
+    keepForOffline();
     // Runs after the page shows, so its notice is not cleared by opening the tab.
     if (await runAutoIrregular()) renderStudents();
 });

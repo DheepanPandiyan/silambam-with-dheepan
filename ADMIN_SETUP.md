@@ -55,6 +55,10 @@ If a login works but is not in `admins`, the page says so and shows its UID with
 
 These records are separate from `studentProfiles`, which students fill in themselves on **My Profile**.
 
+## Without internet
+
+After the admin page has been opened once with internet, it opens without it, shows the records loaded last and lets an admin mark attendance. Everything else needs internet. `admin-sw.js` keeps the page's files (it covers `admin.html` only, not the course website) and `offline.js` handles the records and the classes waiting to be sent. Signing out deletes the records from the phone. To take offline use away again, follow the note at the top of `admin-sw.js`; do not just delete the file.
+
 ## Privacy
 
 Student names, phone numbers and fee records are personal information. Give admin access only to people who need it, and keep the Firebase project's own access limited to trusted administrators.

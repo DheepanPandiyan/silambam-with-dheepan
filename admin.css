@@ -846,6 +846,26 @@ textarea.ad-input {
     color: var(--muted);
 }
 
+/* No internet, or attendance waiting to be sent */
+.ad-offline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    margin: 0.8rem 0;
+    padding: 0.7rem 1rem;
+    border: 1px solid rgba(210, 153, 34, 0.45);
+    border-radius: 12px;
+    background: rgba(210, 153, 34, 0.1);
+    font-size: 0.95rem;
+}
+.ad-offline[data-tone="over"] {
+    border-color: rgba(248, 81, 73, 0.5);
+    background: rgba(248, 81, 73, 0.1);
+}
+.ad-offline[hidden] { display: none; }
+
 @media (max-width: 640px) {
     .ad-user span {
         display: none;
@@ -1378,7 +1398,7 @@ button.ad-menu-item:focus-visible {
     .ad-app {
         padding: 0.75rem 0.75rem 1.5rem;
     }
-    .ad-plan-banner {
+    .ad-offline {
         margin: 0 0 0.75rem;
     }
     .ad-panel {
