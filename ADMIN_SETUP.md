@@ -57,7 +57,7 @@ These records are separate from `studentProfiles`, which students fill in themse
 
 ## Without internet
 
-After the admin page has been opened once with internet, it opens without it, shows the records loaded last and lets an admin mark attendance. Everything else needs internet. `admin-sw.js` keeps the page's files (it covers `admin.html` only, not the course website) and `offline.js` handles the records and the classes waiting to be sent. Signing out deletes the records from the phone. To take offline use away again, follow the note at the top of `admin-sw.js`; do not just delete the file.
+After the admin page has been opened once with internet, it opens without it, shows the records loaded last and lets an admin mark attendance, collect fees and change students and belt lists. Signing in and sending WhatsApp messages need internet. A change is saved only if the same record was not changed on another phone meanwhile; otherwise the admin is asked to check it. `admin-sw.js` keeps the page's files (it covers `admin.html` only, not the course website) and `offline.js` handles the records and the classes waiting to be sent. Signing out deletes the records from the phone. To take offline use away again, follow the note at the top of `admin-sw.js`; do not just delete the file.
 
 ## Privacy
 

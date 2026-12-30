@@ -864,7 +864,31 @@ textarea.ad-input {
     border-color: rgba(248, 81, 73, 0.5);
     background: rgba(248, 81, 73, 0.1);
 }
-.ad-offline[hidden] { display: none; }
+.ad-offline[hidden], .ad-offline .ad-btn[hidden] { display: none; }
+
+/* Payments that are only on this phone */
+.ad-unsent {
+    margin: 0 0 0.75rem;
+    padding: 0.7rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+}
+.ad-unsent[hidden] { display: none; }
+.ad-unsent summary { cursor: pointer; font-weight: 600; }
+.ad-unsent-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.6rem 0;
+    border-top: 1px solid var(--line);
+}
+.ad-unsent-row:first-child { margin-top: 0.6rem; }
+.ad-unsent-row small { display: block; color: var(--muted); }
+.ad-unsent-row .ad-unsent-problem { color: var(--red); }
+.ad-unsent-actions { display: flex; gap: 0.4rem; }
 
 @media (max-width: 640px) {
     .ad-user span {

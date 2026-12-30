@@ -11,7 +11,7 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import {
     doc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, orderBy, limit,
-    setDoc as sendSet, deleteDoc as sendDelete, writeBatch as newBatch
+    writeBatch as newBatch
 } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import * as offline from "./offline.js";
 import { firebaseConfig, SITE } from "./firebase-config.js";
@@ -31,10 +31,8 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = offline.openDatabase(app);
 
-// Changes to students and fees are refused without internet, instead of waiting unseen.
-// Attendance has its own way (writeClass), because it can be sent later.
-const setDoc = async (...a) => { offline.needInternet(); return sendSet(...a); };
-const deleteDoc = async (...a) => { offline.needInternet(); return sendDelete(...a); };
+// Everything the user changes goes through saveChange or writeClass (below), so it can wait for the
+// internet. A plain batch is only for what the page does by itself, and never without internet.
 function writeBatch() {
     const batch = newBatch(db);
     const send = batch.commit.bind(batch);
@@ -172,7 +170,9 @@ function friendlyError(error) {
     if (error?.code === "permission-denied") {
         return "Permission denied. Check that firestore.rules is published in Firebase and this account is in the admins collection.";
     }
-    if (error?.code === "app/offline") return "This needs internet, so nothing was changed. Without internet you can only mark attendance.";
+    if (error?.code === "app/offline") return "No internet, and this browser cannot keep changes, so nothing was saved.";
+    if (error?.code === "app/changed") return "This was changed on another phone just now, so nothing was saved. Check it and try again.";
+    if (error?.code === "app/no-student") return "This student was deleted on another phone, so nothing was saved.";
     if (error?.code === "app/not-here") return "This is not saved on this phone. Connect to the internet to see it.";
     if (error?.code === "unavailable") return "No connection to the database. Check your internet and try again.";
     return "Something went wrong. Please try again.";
@@ -199,10 +199,45 @@ function ageOf(s) {
     return Number.isInteger(s.age) ? s.age : null;
 }
 
+const FIELD_NAMES = { rollNo: "roll no.", phone2: "second number", parentName: "parent", monthlyFee: "monthly fee", feeType: "fee type",
+    joinDate: "joining date", dateOfBirth: "date of birth", tshirtSize: "T-shirt size" };
+// Only the fields that differ from the record, with what they were before.
+function patchOf(kind, id, record, wanted) {
+    const text = (v) => JSON.stringify(v ?? null);
+    const keys = Object.keys(wanted).filter((k) => text(wanted[k]) !== text(record[k]));
+    return { op: "patch", kind, id, set: Object.fromEntries(keys.map((k) => [k, wanted[k]])),
+        was: Object.fromEntries(keys.map((k) => [k, record[k] ?? null])) };
+}
+// Saves now, or keeps it on this phone until the internet is back ("sent" / "waiting").
+async function saveChange(change) {
+    let result;
+    try {
+        result = await offline.saveChange(change);
+    } catch (error) {
+        // Something changed on another phone: read it, so the next try starts from what is there now.
+        if (/\/(changed|no-student)$/.test(error?.code || "")) await rereadRecords().catch((e) => console.error(e));
+        throw error;
+    }
+    if (result === "waiting" && !offline.isOffline()) setTimeout(reconnect, 1000);
+    return result;
+}
+async function rereadRecords() {
+    forgetLoadedFees();
+    beltSkipCache.clear();
+    await loadStudents();
+}
+// Adds fee changes that are not sent yet to a loaded list.
+function addUnsent(map, kind, wanted, key) {
+    for (const f of offline.unsentFees(kind).filter(wanted)) {
+        if (f.after) map.set(f[key], f.after);
+        else map.delete(f[key]);
+    }
+}
+
 async function loadStudents() {
     const snap = await offline.readList("students", collection(db, "students"));
     const roll = (s) => (/^\d+$/.test(s.rollNo || "") ? Number(s.rollNo) : Infinity);
-    students = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    students = offline.studentsWithUnsent(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
         .sort((a, b) => roll(a) - roll(b) || String(a.name).localeCompare(String(b.name)));
     refillLocations();
 }
@@ -226,6 +261,7 @@ async function feesFor(month, { refresh = false } = {}) {
     if (!refresh && feeCache.has(month)) return feeCache.get(month);
     const snap = await offline.readList(`fees ${month}`, query(collection(db, "fees"), where("month", "==", month)));
     const map = new Map(snap.docs.map((d) => [d.data().studentId, d.data()]));
+    addUnsent(map, "fees", (f) => f.slot === month, "studentId");
     feeCache.set(month, map);
     return map;
 }
@@ -292,7 +328,7 @@ async function autoMarkIrregular() {
 // Returns true when any student was changed.
 async function runAutoIrregular() {
     // Never judge who missed classes from records that may be old or not all sent yet.
-    if (offline.isOffline() || offline.showsSaved() || offline.waitingCount()) return false;
+    if (offline.isOffline() || offline.showsSaved() || offline.waitingCount() || offline.toSend()) return false;
     try {
         return await autoMarkIrregular();
     } catch (error) {
@@ -766,8 +802,9 @@ async function openStudent(id) {
     openDrawer();
 
     try {
-        const snap = await offline.readList(`fees of ${id}`, query(collection(db, "fees"), where("studentId", "==", id)));
-        const byMonth = new Map(snap.docs.map((d) => [d.data().month, d.data()]));
+        const shownMonths = lastMonths(6);
+        const shownMaps = await Promise.all(shownMonths.map((m) => feesFor(m)));
+        const byMonth = new Map(shownMonths.map((m, i) => [m, shownMaps[i].get(id)]));
         if (editingId !== id) return;
         $("adProfileFees").replaceChildren(...lastMonths(6).map((m) => {
             const fee = byMonth.get(m);
@@ -856,14 +893,16 @@ function renderStatusActions(s) {
 async function changeStatus(id, status) {
     const s = studentById(id);
     if (!s) return;
-    const { id: _id, ...record } = s;
     try {
-        await setDoc(doc(db, "students", id), { ...record, status, active: status !== "discontinued", updatedAt: serverTimestamp() });
+        const result = await saveChange({
+            type: "edit", studentId: id, name: s.name, label: `Marked ${status}`,
+            parts: [patchOf("students", id, s, { status, active: status !== "discontinued" })]
+        });
         await loadStudents();
         const note = status === "regular" ? "is back in attendance and fees"
             : status === "irregular" ? "is hidden from attendance and fees until marked regular"
             : "is discontinued";
-        setStatus(appStatus, `${s.name} ${note}.`, "ok");
+        setStatus(appStatus, `${s.name} ${note}.${notSentNote(result)}`, "ok");
         renderStudents();
         openStudent(id);
     } catch (error) {
@@ -876,21 +915,16 @@ async function deleteStudent(id) {
     if (!s || statusOf(s) !== "discontinued") return;
     if (!confirm(`Permanently delete ${s.name} and their fee records? This cannot be undone.`)) return;
     try {
-        const [fees, beltFees] = await Promise.all([
-            offline.readList(`fees of ${id}`, query(collection(db, "fees"), where("studentId", "==", id))),
-            offline.readList(`belt fees of ${id}`, query(collection(db, "beltFees"), where("studentId", "==", id)))
-        ]);
-        const batch = writeBatch(db);
-        fees.docs.forEach((d) => batch.delete(d.ref));
-        beltFees.docs.forEach((d) => batch.delete(d.ref));
-        batch.delete(doc(db, "students", id));
-        await batch.commit();
+        const result = await saveChange({
+            type: "erase", studentId: id, name: s.name, label: "Deleted, with their fee records",
+            parts: [{ op: "erase", kind: "students", id }]
+        });
         feeCache.clear();
         beltCache.clear();
         historyCache.delete(id);
         await loadStudents();
         closeDrawer();
-        setStatus(appStatus, `${s.name} was deleted.`, "ok");
+        setStatus(appStatus, `${s.name} was deleted.${notSentNote(result)}`, "ok");
         renderStudents();
     } catch (error) {
         setStatus(formError, friendlyError(error), "error");
@@ -947,8 +981,7 @@ form.addEventListener("submit", async (event) => {
         status: f.status.value,
         active: f.status.value !== "discontinued",
         feeType: f.feeType.value,
-        monthlyFee: f.feeType.value === "free" ? 0 : Number(f.monthlyFee.value),
-        updatedAt: serverTimestamp()
+        monthlyFee: f.feeType.value === "free" ? 0 : Number(f.monthlyFee.value)
     };
     for (const name of ["rollNo", "phone", "phone2", "batch", "parentName", "belt", "joinDate", "dateOfBirth", "school", "tshirtSize", "address", "notes"]) {
         if (text(name)) data[name] = text(name);
@@ -982,13 +1015,26 @@ form.addEventListener("submit", async (event) => {
     saveBtn.disabled = true;
     setStatus(formError, "Saving…", "info");
     try {
-        const ref = editingId ? doc(db, "students", editingId) : doc(collection(db, "students"));
         const existing = editingId ? studentById(editingId) : null;
-        data.createdAt = existing?.createdAt ?? serverTimestamp();
-        await setDoc(ref, data);
+        let result = "sent";
+        if (existing) {
+            // Only what was changed is saved, so an edit on another phone is not undone by this one.
+            const cleared = Object.fromEntries(FORM_FIELDS.filter((k) => !(k in data) && f[k]).map((k) => [k, null]));
+            const patch = patchOf("students", editingId, existing, { ...data, ...cleared });
+            const fields = Object.keys(patch.set).filter((k) => k !== "active");
+            if (fields.length) {
+                result = await saveChange({
+                    type: "edit", studentId: editingId, name: data.name, parts: [patch],
+                    label: `Changed ${fields.map((k) => FIELD_NAMES[k] || k).join(", ")}`
+                });
+            }
+        } else {
+            const id = doc(collection(db, "students")).id;
+            result = await saveChange({ type: "add", studentId: id, name: data.name, label: "New student", parts: [{ op: "create", kind: "students", id, after: data }] });
+        }
         await loadStudents();
         closeDrawer();
-        setStatus(appStatus, `${data.name} ${editingId ? "updated" : "added"}.`, "ok");
+        setStatus(appStatus, `${data.name} ${existing ? "updated" : "added"}.${notSentNote(result)}`, "ok");
         renderStudents();
     } catch (error) {
         setStatus(formError, friendlyError(error), "error");
@@ -1273,6 +1319,7 @@ function splitPayment(value, dues) {
 
 function feeRow(s, fee, month, due, recent = []) {
     const paidInFull = monthPaid(fee);
+    const notSent = offline.unsentFee("fees", `${s.id}_${month}`) ? " · not sent yet" : "";
     const row = el("div", `ad-fee-row ${paidInFull ? "is-paid" : fee ? "is-partial" : ""}`);
     const head = el("div", "ad-fee-head");
     const who = el("div", "ad-fee-who");
@@ -1292,15 +1339,20 @@ function feeRow(s, fee, month, due, recent = []) {
         const undo = el("button", "ad-btn ad-btn-ghost ad-btn-small", "Undo");
         undo.type = "button";
         undo.addEventListener("click", async () => {
+            if (undoUnsent("fees", `${s.id}_${month}`)) return;
             if (!confirm(`Mark ${s.name}'s ${monthLabel(month)} fee as NOT paid?`)) return;
             undo.disabled = true;
             try {
-                await deleteDoc(doc(db, "fees", `${s.id}_${month}`));
-                feeCache.get(month)?.delete(s.id);
+                const result = await saveChange({
+                    type: "unpay", studentId: s.id, name: s.name, label: `${shortMonth(month)} fee undone (${rupees(fee.amount)})`,
+                    parts: [{ op: "fee", kind: "fees", id: `${s.id}_${month}`, slot: month, before: fee, after: null }]
+                });
+                if (result === "waiting") setStatus(appStatus, `${s.name}: ${shortMonth(month)} marked not paid.${notSentNote(result)}`, "ok");
+                feeCache.delete(month); // load the month again, so the copy on this phone is right too
                 historyCache.delete(s.id);
                 renderFees();
             } catch (error) {
-                setStatus(appStatus, friendlyError(error), "error");
+                feeProblem(error, renderFees);
                 undo.disabled = false;
             }
         });
@@ -1326,7 +1378,7 @@ function feeRow(s, fee, month, due, recent = []) {
 
     if (paidInFull) {
         head.append(el("span", "ad-badge ad-badge-ok", `Paid ${rupees(fee.amount)}`));
-        bar.append(el("span", "ad-sub ad-fee-when", `${fee.method} · ${dateLabel(fee.paidOn)}`), undoButton());
+        bar.append(el("span", "ad-sub ad-fee-when", `${fee.method} · ${dateLabel(fee.paidOn)}${notSent}`), undoButton());
         // Paid this month but older months still due: show them and let them be paid here.
         if (due.length) {
             head.append(dueBadge());
@@ -1338,7 +1390,7 @@ function feeRow(s, fee, month, due, recent = []) {
         else if (fee) head.append(el("span", "ad-badge ad-badge-amber", `Balance ${rupees(feeBalance(fee))}`));
         else head.append(el("span", "ad-badge ad-badge-warn", "Not paid"));
         if (fee) {
-            who.append(el("small", "ad-fee-part", `Paid ${rupees(fee.amount)} of ${rupees(fee.due)} · ${fee.method} · ${dateLabel(fee.paidOn)}`));
+            who.append(el("small", "ad-fee-part", `Paid ${rupees(fee.amount)} of ${rupees(fee.due)} · ${fee.method} · ${dateLabel(fee.paidOn)}${notSent}`));
             bar.append(undoButton());
         }
         bar.append(collectButton(due));
@@ -1405,16 +1457,18 @@ function payForm(s, due, { onDone = renderFees } = {}) {
         pay.disabled = true;
         const paidOn = todayStr();
         try {
-            const batch = writeBatch(db);
             const records = parts.map((p) => {
-                const r = { studentId: s.id, month: p.month, amount: Number(p.record?.amount || 0) + p.add, method: method.value, paidOn, updatedAt: serverTimestamp() };
+                const r = { studentId: s.id, month: p.month, amount: Number(p.record?.amount || 0) + p.add, method: method.value, paidOn };
                 const fullFee = p.record?.due ?? fee;
                 // Keep the full fee while a balance is left; otherwise the month is paid.
                 if (p === short ? keepBalance : (Number.isInteger(p.record?.due) && r.amount < fullFee)) r.due = fullFee;
                 return r;
             });
-            records.forEach((r) => batch.set(doc(db, "fees", `${s.id}_${r.month}`), r));
-            await batch.commit();
+            const result = await saveChange({
+                type: "pay", studentId: s.id, name: s.name, amount: value, method: method.value, on: paidOn,
+                label: joinList(records.map((r) => shortMonth(r.month)), "and"),
+                parts: records.map((r, i) => ({ op: "fee", kind: "fees", id: `${s.id}_${r.month}`, slot: r.month, before: parts[i].record || null, after: r }))
+            });
             for (const r of records) (await feesFor(r.month)).set(s.id, r);
             historyCache.delete(s.id);
             const paidMonths = records.filter((r) => !r.due).map((r) => shortMonth(r.month));
@@ -1423,10 +1477,11 @@ function payForm(s, due, { onDone = renderFees } = {}) {
             setStatus(appStatus, `${s.name}: `
                 + (paidMonths.length ? `fees marked paid for ${joinList(paidMonths, "and")}.` : "")
                 + (partMonth ? ` ${shortMonth(partMonth.month)} part paid, balance ${rupees(partMonth.due - partMonth.amount)}.` : "")
-                + (rest.length ? ` Still due: ${joinList(rest, "and")}.` : ""), "ok");
+                + (rest.length ? ` Still due: ${joinList(rest, "and")}.` : "")
+                + notSentNote(result), "ok");
             onDone();
         } catch (error) {
-            setStatus(appStatus, friendlyError(error), "error");
+            feeProblem(error, onDone);
             pay.disabled = false;
         }
     }
@@ -1442,6 +1497,7 @@ async function studentFeeHistory(id) {
     if (historyCache.has(id)) return historyCache.get(id);
     const snap = await offline.readList(`fees of ${id}`, query(collection(db, "fees"), where("studentId", "==", id)));
     const map = new Map(snap.docs.map((d) => [d.data().month, d.data()]));
+    addUnsent(map, "fees", (f) => f.studentId === id, "slot");
     historyCache.set(id, map);
     return map;
 }
@@ -1571,6 +1627,7 @@ async function beltFeesFor(event) {
     if (beltCache.has(event)) return beltCache.get(event);
     const snap = await offline.readList(`belt fees ${event}`, query(collection(db, "beltFees"), where("event", "==", event)));
     const map = new Map(snap.docs.map((d) => [d.data().studentId, d.data()]));
+    addUnsent(map, "beltFees", (f) => f.slot === event, "studentId");
     beltCache.set(event, map);
     return map;
 }
@@ -1583,6 +1640,10 @@ async function beltSkipsFor(event) {
     try {
         const snap = await offline.readOne(`belt skips ${event}`, doc(db, "beltSkips", event));
         const skips = new Set(snap.exists() ? snap.data().students || [] : []);
+        for (const x of offline.unsentSkips(event)) {
+            if (x.going) skips.delete(x.studentId);
+            else skips.add(x.studentId);
+        }
         beltSkipCache.set(event, skips);
         return skips;
     } catch (error) {
@@ -1599,15 +1660,16 @@ function beltSkipButton(s, event, skip) {
     btn.addEventListener("click", async () => {
         btn.disabled = true;
         try {
-            await setDoc(doc(db, "beltSkips", event), {
-                event, students: skip ? arrayUnion(s.id) : arrayRemove(s.id), updatedAt: serverTimestamp()
-            }, { merge: true });
+            const result = await saveChange({
+                type: "skip", studentId: s.id, name: s.name, label: skip ? "Not going to the belt function" : "Going to the belt function again",
+                parts: [{ op: "skip", kind: "beltSkips", id: event, studentId: s.id, going: !skip }]
+            });
             const skips = await beltSkipsFor(event);
             if (skip) skips.add(s.id);
             else skips.delete(s.id);
             setStatus(appStatus, skip
-                ? `${s.name} removed from this belt function. To undo, choose “Not going” in the list filter.`
-                : `${s.name} is back in this belt function.`, "ok");
+                ? `${s.name} removed from this belt function. To undo, choose “Not going” in the list filter.${notSentNote(result)}`
+                : `${s.name} is back in this belt function.${notSentNote(result)}`, "ok");
             renderBeltFees();
         } catch (error) {
             setStatus(appStatus, error?.code === "permission-denied"
@@ -1802,21 +1864,27 @@ function beltRow(s, record, event) {
     const action = el("div", "ad-fee-action");
 
     if (record) {
+        const notSent = offline.unsentFee("beltFees", `${event}_${s.id}`) ? " · not sent yet" : "";
         action.append(balance
-            ? el("span", "ad-badge ad-badge-amber", `Part paid ${rupees(record.amount)} · Balance ${rupees(balance)}`)
+            ? el("span", "ad-badge ad-badge-amber", `Part paid ${rupees(record.amount)} · Balance ${rupees(balance)}${notSent}`)
             : el("span", "ad-badge ad-badge-ok",
-                `Paid ${rupees(record.amount)}${record.dress ? " · with dress" : ""} · ${record.method} · ${dateLabel(record.paidOn)}`));
+                `Paid ${rupees(record.amount)}${record.dress ? " · with dress" : ""} · ${record.method} · ${dateLabel(record.paidOn)}${notSent}`));
         const undo = el("button", "ad-btn ad-btn-ghost ad-btn-small", "Undo");
         undo.type = "button";
         undo.addEventListener("click", async () => {
+            if (undoUnsent("beltFees", `${event}_${s.id}`)) return;
             if (!confirm(`Mark ${s.name}'s belt fee as NOT paid?${balance ? ` This removes the ${rupees(record.amount)} already paid.` : ""}`)) return;
             undo.disabled = true;
             try {
-                await deleteDoc(doc(db, "beltFees", `${event}_${s.id}`));
-                beltCache.get(event)?.delete(s.id);
+                const result = await saveChange({
+                    type: "unpay", studentId: s.id, name: s.name, label: `Belt fee undone (${rupees(record.amount)})`,
+                    parts: [{ op: "fee", kind: "beltFees", id: `${event}_${s.id}`, slot: event, before: record, after: null }]
+                });
+                if (result === "waiting") setStatus(appStatus, `${s.name}: belt fee marked not paid.${notSentNote(result)}`, "ok");
+                beltCache.delete(event);
                 renderBeltFees();
             } catch (error) {
-                setStatus(appStatus, friendlyError(error), "error");
+                feeProblem(error, renderBeltFees);
                 undo.disabled = false;
             }
         });
@@ -1869,17 +1937,20 @@ function beltRow(s, record, event) {
             pay.disabled = true;
             const data = {
                 studentId: s.id, event, fromBelt: current.from, toBelt: current.to, dress: current.dress,
-                amount: value, due: fullFee, method: method.value, paidOn: todayStr(), updatedAt: serverTimestamp()
+                amount: value, due: fullFee, method: method.value, paidOn: todayStr()
             };
             try {
-                await setDoc(doc(db, "beltFees", `${event}_${s.id}`), data);
+                const result = await saveChange({
+                    type: "pay", studentId: s.id, name: s.name, amount: value, method: data.method, on: data.paidOn, label: "belt fee",
+                    parts: [{ op: "fee", kind: "beltFees", id: `${event}_${s.id}`, slot: event, before: null, after: data }]
+                });
                 (await beltFeesFor(event)).set(s.id, data);
                 setStatus(appStatus, fullFee > value
-                    ? `${s.name}: ${rupees(value)} saved. Balance ${rupees(fullFee - value)} still to pay.`
-                    : `${s.name}: belt fee marked paid.`, "ok");
+                    ? `${s.name}: ${rupees(value)} saved. Balance ${rupees(fullFee - value)} still to pay.${notSentNote(result)}`
+                    : `${s.name}: belt fee marked paid.${notSentNote(result)}`, "ok");
                 renderBeltFees();
             } catch (error) {
-                setStatus(appStatus, friendlyError(error), "error");
+                feeProblem(error, renderBeltFees);
                 pay.disabled = false;
             }
         });
@@ -1921,16 +1992,20 @@ function beltBalanceForm(s, record, event, balance) {
         }
         pay.disabled = true;
         const total = Number(record.amount || 0) + value;
-        const data = { ...record, amount: total, method: method.value, paidOn: todayStr(), updatedAt: serverTimestamp() };
+        const data = { ...record, amount: total, method: method.value, paidOn: todayStr() };
+        delete data.updatedAt; // set again when it is sent
         try {
-            await setDoc(doc(db, "beltFees", `${event}_${s.id}`), data);
+            const result = await saveChange({
+                type: "pay", studentId: s.id, name: s.name, amount: value, method: data.method, on: data.paidOn, label: "belt fee balance",
+                parts: [{ op: "fee", kind: "beltFees", id: `${event}_${s.id}`, slot: event, before: record, after: data }]
+            });
             (await beltFeesFor(event)).set(s.id, data);
             const left = beltBalance(data);
-            setStatus(appStatus, left ? `${s.name}: ${rupees(value)} added. Balance ${rupees(left)} still to pay.`
-                : `${s.name}: belt fee fully paid (${rupees(total)}).`, "ok");
+            setStatus(appStatus, left ? `${s.name}: ${rupees(value)} added. Balance ${rupees(left)} still to pay.${notSentNote(result)}`
+                : `${s.name}: belt fee fully paid (${rupees(total)}).${notSentNote(result)}`, "ok");
             renderBeltFees();
         } catch (error) {
-            setStatus(appStatus, friendlyError(error), "error");
+            feeProblem(error, renderBeltFees);
             pay.disabled = false;
         }
     });
@@ -2012,8 +2087,8 @@ loginForm.addEventListener("submit", async (event) => {
 
 // Reload after signing out so no student records stay on the page.
 $("adSignOut").addEventListener("click", async () => {
-    const n = offline.waitingCount();
-    if (n && !confirm(`${n} ${n === 1 ? "class is" : "classes are"} not sent yet. Signing out deletes ${n === 1 ? "it" : "them"} from this phone. Sign out anyway?`)) return;
+    const kept = notSentText(offline.waitingCount(), offline.changes());
+    if (kept && !confirm(`${kept} not sent yet. Signing out deletes this from this phone for good. Sign out anyway?`)) return;
     leaving = true;
     await signOut(auth);
     await offline.clearPhone().catch((error) => console.error(error)); // e.g. the page is open in another tab
@@ -2047,27 +2122,124 @@ let adminRef = null; // the signed-in admin's admins/{uid} record
 let leaving = false; // signing out: show no more student records
 const classLabel = ({ date, location }) => `${dateLabel(date)} · ${location}`;
 
+const countOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// "2 classes, 1 payment (₹500) and 3 other changes", or "" when nothing is waiting.
+function notSentText(classes, list) {
+    const pays = list.filter((c) => c.type === "pay");
+    const others = list.length - pays.length;
+    return joinList([classes && countOf(classes, "class", "classes"),
+        pays.length && `${countOf(pays.length, "payment", "payments")} (${rupees(pays.reduce((sum, c) => sum + c.amount, 0))})`,
+        others && countOf(others, pays.length || classes ? "other change" : "change", pays.length || classes ? "other changes" : "changes")]
+        .filter(Boolean), "and");
+}
+const notSentNote = (result) => (result !== "waiting" ? ""
+    : offline.canKeep() ? " Saved on this phone, not sent yet." : " Not sent yet: leave this page open until the internet is back.");
+
+function forgetLoadedFees() {
+    feeCache.clear();
+    historyCache.clear();
+    beltCache.clear();
+}
+// A payment or undo that was not saved. If the fee changed on another phone, show it as it is now.
+function feeProblem(error, redraw) {
+    const text = friendlyError(error);
+    if (/\/(changed|no-student)$/.test(error?.code || "")) {
+        Promise.resolve(redraw()).then(() => setStatus(appStatus, text, "error"));
+    }
+    setStatus(appStatus, text, "error");
+}
+// Undo of a payment that is only on this phone. True when it was handled here.
+function undoUnsent(kind, id) {
+    const c = offline.unsentFee(kind, id);
+    if (!c) return false;
+    takeBack(c);
+    return true;
+}
+async function takeBack(c) {
+    const what = c.type === "pay" ? `payment of ${rupees(c.amount)} (${c.label})` : `change (${c.label})`;
+    if (!confirm(`Remove ${c.name}'s ${what}? It is only on this phone.`)) return;
+    if (!offline.undoChange(c.key)) {
+        setStatus(appStatus, "This cannot be removed now: it may already be sent, or a later change was made on top of it.", "error");
+        return;
+    }
+    await showFresh();
+}
+// Read everything again and redraw the open tab.
+async function showFresh() {
+    forgetLoadedFees();
+    beltSkipCache.clear();
+    await loadStudents();
+    const tab = tabs.find((t) => t.getAttribute("aria-selected") === "true")?.dataset.tab;
+    if (attDirty || !tab) return;
+    const y = window.scrollY;
+    showTab(tab);
+    window.scrollTo(0, y);
+}
+
+// Every change that is only on this phone. The ones that could not be saved stay until removed by hand.
+const CHANGE_PROBLEMS = {
+    changed: "Not saved: this was changed on another phone meanwhile. Check it, make the change again if it is still needed, then remove it here.",
+    refused: "Not accepted by the database.",
+    "no-student": "Not saved: this student is not in the records any more."
+};
+function renderUnsent() {
+    const box = $("adUnsent");
+    const all = offline.changes();
+    box.hidden = !all.length;
+    if (!all.length) return;
+    if (all.some((c) => c.state !== "waiting")) box.open = true;
+    $("adUnsentTitle").textContent = `Only on this phone (${all.length})`;
+    $("adUnsentList").replaceChildren(...all.map((c) => {
+        const row = el("div", "ad-unsent-row");
+        const text = el("div");
+        text.append(el("strong", "", c.type === "pay" ? `${c.name} · ${rupees(c.amount)}` : c.name),
+            el("small", "", c.type === "pay" ? `${c.label} · ${c.method} · ${dateLabel(c.on)}` : c.label));
+        const button = (label, action) => {
+            const b = el("button", "ad-btn ad-btn-ghost ad-btn-small", label);
+            b.type = "button";
+            b.addEventListener("click", action);
+            return b;
+        };
+        const actions = el("div", "ad-unsent-actions");
+        if (c.state === "waiting") {
+            actions.append(el("span", "ad-badge ad-badge-amber", "Not sent yet"), button("Undo", () => takeBack(c)));
+        } else {
+            text.append(el("small", "ad-unsent-problem", CHANGE_PROBLEMS[c.state]));
+            if (c.state === "refused") actions.append(button("Send again", () => { offline.sendAgain(c.key); renderOffline(); reconnect({ asked: true }); }));
+            actions.append(button("Remove", () => {
+                if (confirm(`Remove this from the phone? ${c.name}: ${c.type === "pay" ? `${rupees(c.amount)}, ` : ""}${c.label}. It is not in the records.`)) offline.forgetChange(c.key);
+            }));
+        }
+        row.append(text, actions);
+        return row;
+    }));
+}
+
 function renderOffline() {
+    renderUnsent();
     const bar = $("adOffline");
     const all = Object.entries(offline.waiting());
     const failed = all.find(([, e]) => e.failed);
-    const n = all.length;
+    const pending = offline.changes();
+    const problems = pending.filter((c) => c.state !== "waiting").length;
+    const unsent = notSentText(failed ? 0 : all.length, pending.filter((c) => c.state === "waiting"));
     const saved = offline.isOffline() || offline.showsSaved();
-    bar.hidden = !(saved || n);
+    bar.hidden = !(saved || failed || problems || unsent);
     if (bar.hidden) return;
-    bar.dataset.tone = failed ? "over" : "";
+    bar.dataset.tone = failed || problems ? "over" : "";
     const at = offline.keptAt();
     const lines = [];
     if (failed) {
         lines.push(`Attendance for ${classLabel(failed[1])} was not accepted. Open that class and mark it again.`);
-    } else if (n) {
-        lines.push(`${n} ${n === 1 ? "class is" : "classes are"} saved on this phone, not sent yet.`);
     }
+    if (problems) lines.push(`${countOf(problems, "change was", "changes were")} not saved. Check below.`);
+    if (unsent) lines.push(`On this phone, not sent yet: ${unsent}.`);
     if (saved) {
         lines.push(`${offline.isOffline() ? "No internet." : "These records may be old."} Showing records saved on this phone`
-            + `${at ? ` on ${new Date(at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : ""}. You can mark attendance.`);
+            + `${at ? ` on ${new Date(at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : ""}. What you save is sent when the internet is back.`);
     }
     $("adOfflineText").textContent = lines.join(" ");
+    $("adOfflineBtn").hidden = !failed && !saved && !unsent; // only changes to check: nothing to try
     $("adOfflineBtn").textContent = failed ? "Open that class" : "Try again";
 }
 
@@ -2086,7 +2258,7 @@ $("adOfflineBtn").addEventListener("click", async () => {
 let reconnecting = false;
 async function reconnect({ asked = false } = {}) {
     if (reconnecting || !adminRef || leaving) return;
-    if (!offline.isOffline() && !offline.showsSaved() && !offline.waitingCount()) return;
+    if (!offline.isOffline() && !offline.showsSaved() && !offline.toSend()) return;
     reconnecting = true;
     $("adOfflineBtn").disabled = true;
     try {
@@ -2094,7 +2266,11 @@ async function reconnect({ asked = false } = {}) {
             if (asked) setStatus(appStatus, "Still no internet. Nothing is lost.", "error");
             return;
         }
-        const sent = await offline.sendWaiting((id) => doc(db, "attendance", id), writeClass);
+        const classes = await offline.sendWaiting(writeClass);
+        const before = offline.changes().filter((c) => c.state === "waiting");
+        await offline.sendChanges();
+        const left = new Set(offline.changes().map((c) => c.key));
+        const sent = notSentText(classes, before.filter((c) => !left.has(c.key)));
         feeCache.clear();
         attendanceCache.clear();
         locationAttendanceCache.clear();
@@ -2102,14 +2278,14 @@ async function reconnect({ asked = false } = {}) {
         beltCache.clear();
         beltSkipCache.clear();
         await loadStudents();
-        // Leave a class that is being marked alone.
+        // Leave a class that is being marked, or an amount that is being typed, alone.
         const tab = tabs.find((t) => t.getAttribute("aria-selected") === "true")?.dataset.tab;
-        if (!attDirty && tab) {
+        if (!attDirty && tab && !document.querySelector(".ad-pay:not([hidden])") && !document.activeElement?.matches(".ad-input")) {
             const y = window.scrollY;
             showTab(tab);
             window.scrollTo(0, y);
         }
-        if (sent) setStatus(appStatus, `Internet is back. ${sent} ${sent === 1 ? "class" : "classes"} sent.`, "ok");
+        if (sent) setStatus(appStatus, `Internet is back. Sent: ${sent}.`, "ok");
         if (await runAutoIrregular()) renderStudents();
         keepForOffline();
     } catch (error) {
@@ -2125,9 +2301,10 @@ window.addEventListener("offline", () => { if (adminRef) renderOffline(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reconnect(); });
 setInterval(() => { if (document.visibilityState === "visible" && navigator.onLine) reconnect(); }, 30000);
 
-// Load what a class needs, so it is on the phone before the internet goes.
+// Load what the tabs need, so it is on the phone before the internet goes.
 function keepForOffline() {
-    Promise.all([feesFor(thisMonth()), attendanceFor(thisMonth())]).catch(() => {});
+    Promise.all([...lastMonths(3).map((m) => attendanceFor(m)), ...monthsEnding(thisMonth(), DUE_WINDOW).map((m) => feesFor(m)),
+        ...(SITE.beltFees ? [beltFeesFor(DEFAULT_BELT_EVENT), beltSkipsFor(DEFAULT_BELT_EVENT)] : [])]).catch(() => {});
 }
 if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("admin-sw.js", { scope: "admin.html" }).catch((error) => console.warn("Offline use is off:", error));
@@ -2156,7 +2333,8 @@ onAuthStateChanged(auth, async (user) => {
 
     let isAdmin = false;
     try {
-        await offline.startOffline(user.uid, renderOffline);
+        await offline.startOffline(user.uid, renderOffline, (kind, id) => doc(db, kind, id),
+            (kind, id) => query(collection(db, kind), where("studentId", "==", id)));
         isAdmin = (await offline.readOne("admin", doc(db, "admins", user.uid))).exists();
     } catch (error) {
         if (error?.code !== "permission-denied") {
@@ -2182,7 +2360,7 @@ onAuthStateChanged(auth, async (user) => {
     showTab("students");
     renderOffline();
     if (offline.isOffline() || offline.showsSaved()) return;
-    if (offline.waitingCount()) await reconnect();
+    if (offline.toSend()) await reconnect();
     keepForOffline();
     // Runs after the page shows, so its notice is not cleared by opening the tab.
     if (await runAutoIrregular()) renderStudents();
